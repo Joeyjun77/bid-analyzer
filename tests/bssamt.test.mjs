@@ -1,4 +1,4 @@
-import { readBssamt } from "../supabase/functions/fn-collect-bssamt/bssamt.js";
+import { readBssamt, parsePrelimRange } from "../supabase/functions/fn-collect-bssamt/bssamt.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${got} expect ${exp}`); bad++; } };
@@ -29,6 +29,16 @@ eq(r4.found, true, "A 미적용도 기초금액 확정"); eq(r4.av, 0, "A 미적
 const r5 = readBssamt([{ ...item, bssamtOpenDt: "20261029094906" }], "000");
 eq(r5.openDt, null, "형식 다른 공개 시각은 null"); eq(r5.ba, 263285000, "기초금액은 유지");
 eq(readBssamt([{ ...item, bssamtOpenDt: "2026-10-29 09:49" }], "000").openDt, "2026-10-29 09:49", "초 없는 형식 허용");
+
+// 예비가격 범위(2026-11-30 실측: 기초금액 API "-2"/"+2"·"-3"/"+3")
+eq(parsePrelimRange("-2", "+2"), 2, "±2");
+eq(parsePrelimRange("-3", "+3"), 3, "±3");
+eq(parsePrelimRange("", ""), null, "빈 값");
+eq(parsePrelimRange("-2", "+3"), null, "비대칭은 모름");
+eq(parsePrelimRange(undefined, undefined), null, "항목 없음");
+eq(readBssamt([{ ...item, rsrvtnPrceRngBgnRate: "-3", rsrvtnPrceRngEndRate: "+3" }], "000").range, 3, "readBssamt 범위");
+eq(readBssamt([{ ...item, bssamt: "0", rsrvtnPrceRngBgnRate: "-2", rsrvtnPrceRngEndRate: "+2" }], "000").range, 2, "기초금액 미공개여도 범위");
+eq(readBssamt([], "000").range, null, "응답 없음 범위 null");
 
 console.log(bad === 0 ? "OK bssamt" : `FAIL ${bad}`);
 process.exit(bad === 0 ? 0 : 1);
