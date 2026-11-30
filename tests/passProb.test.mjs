@@ -146,7 +146,7 @@ const pick = (h, key) => { const d = resolveAdjHistory(h, key); return d ? `${d.
 // 범위 혼합 기관은 같은 범위 기관 기록
 { const h = rh(mkR("Y", "조달청", 35, 2), mkR("Y", "조달청", 35, 3));
   eq(pick(h, { at: "조달청", canonicalAg: "Y", prelimRange: 2 }), "AG_R:35", "mixed agency uses AG_R");
-  eq(pick(h, { at: "조달청", canonicalAg: "Y", prelimRange: 3 }), "AG_R:35", "mixed agency uses AG_R (±3)"); }
+  eq(pick(h, { at: "조달청", canonicalAg: "Y", prelimRange: 3 }), "AG:70", "±3 card keeps old rule (mixed agency)"); }
 // 혼합인데 같은 범위가 30건 미만 → 범위 전체
 { const h = rh(mkR("Z", "조달청", 5, 2), mkR("Z", "조달청", 40, 3), mkR("Q", "지자체", 55, 2));
   eq(pick(h, { at: "조달청", canonicalAg: "Z", prelimRange: 2 }), "R:60", "mixed agency thin → R"); }
@@ -154,9 +154,12 @@ const pick = (h, key) => { const d = resolveAdjHistory(h, key); return d ? `${d.
 { const h = rh(mkR("W", "지자체", 40, 3), mkR("Q", "지자체", 55, 2));
   eq(pick(h, { at: "지자체", canonicalAg: "W", prelimRange: 2 }), "R:55", "card range differs from agency range"); }
 // 기록 30건 미만 기관: 범위 있으면 기관유형 대신 범위 전체, 없으면 지금처럼 기관유형
-{ const h = rh(mkR("S", "지자체", 10, 3), mkR("W", "지자체", 40, 3));
-  eq(pick(h, { at: "지자체", canonicalAg: "S", prelimRange: 3 }), "R:50", "small agency → R instead of AT");
+{ const h = rh(mkR("S", "지자체", 10, 2), mkR("Q", "지자체", 40, 2));
+  eq(pick(h, { at: "지자체", canonicalAg: "S", prelimRange: 2 }), "R:50", "small agency → R instead of AT");
   eq(pick(h, { at: "지자체", canonicalAg: "S" }), "AT:50", "small agency without range → AT"); }
+// ±3% 카드는 기존 규칙 그대로 (2026-11-30 검증: ±3 개선 없음 −0.29% → 사용자 결정 "±2% 카드만 적용")
+{ const h = rh(mkR("S", "지자체", 10, 3), mkR("W", "지자체", 40, 3));
+  eq(pick(h, { at: "지자체", canonicalAg: "S", prelimRange: 3 }), "AT:50", "±3 card small agency keeps AT"); }
 // 범위 전체도 30건 미만이면 null
 { const h = rh(mk("S2", "교육청", 10), mkR("T", "교육청", 20, 2));
   eq(pick(h, { at: "교육청", canonicalAg: "S2", prelimRange: 2 }), "null", "R pool too small → null"); }

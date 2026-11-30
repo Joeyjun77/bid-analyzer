@@ -56,13 +56,14 @@ export function buildAdjHistory(records, todayIso) {
 }
 
 // 범위 없는 카드: 발주기관(minN 이상) → 기관유형(minN 이상) → null (기존 그대로)
-// 범위(prelimRange 2|3) 있는 카드: 기관 기록 minN 이상이고 다른 범위 꼬리표가 5% 미만이면 기관 전체(AG, 기존과 같음),
+// ±2% 카드(prelimRange 2): 기관 기록 minN 이상이고 ±3 꼬리표가 5% 미만이면 기관 전체(AG, 기존과 같음),
 //   범위 혼합 기관이면 같은 범위 기관 기록(AG_R) → 같은 범위 전체(R), 기관 기록 minN 미만이면 기관유형 대신 R → null
+// ±3% 카드는 기존 규칙 — 2026-11-30 워크포워드에서 ±2는 CRPS −3.3%(p<0.0001), ±3은 −0.3%(유의 아님) → 사용자 결정 "±2% 카드만"
 export function resolveAdjHistory(hist, { at, canonicalAg, prelimRange }, minN = PASS_PROB_MIN_N) {
   if (!hist) return null;
   const a = canonicalAg ? hist.ag[canonicalAg] : null;
   const rng = okRange(prelimRange);
-  if (rng && hist.r) {
+  if (rng === 2 && hist.r) {
     if (a && a.length >= minN) {
       const c = hist.agRanges?.[canonicalAg], tagged = c ? c[2] + c[3] : 0;
       if (!tagged || c[rng === 2 ? 3 : 2] / tagged < MIX_SHARE) return { grain: "AG", n: a.length, arr: a };
