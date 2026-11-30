@@ -128,5 +128,47 @@ eq(snapNoBid.floor_risk_n, 200, "투찰금 없음 → n 유지");
 eq(snapNoBid.floor_risk_grain, "AG", "투찰금 없음 → grain 유지");
 eq(Number.isInteger(snapNoBid.safe_bid), true, "투찰금 없음 → 안전선 유지");
 
+// ── 예비가격 범위별 분포 (2026-11-30, 스펙 .scratch/prelim-range-passprob/spec.md §5.3) ──
+const mkR = (ag, at, n, rng) => mk(ag, at, n).map(r => ({ ...r, prelim_range: rng }));
+const rh = (...groups) => buildAdjHistory(groups.flat(), TODAY);
+const pick = (h, key) => { const d = resolveAdjHistory(h, key); return d ? `${d.grain}:${d.n}` : "null"; };
+
+// 범위 없는 카드는 지금과 같다
+{ const h = rh(mk("X", "지자체", 40));
+  eq(pick(h, { at: "지자체", canonicalAg: "X" }), "AG:40", "범위 없음 → AG 그대로");
+  eq(pick(h, { at: "지자체", canonicalAg: "X", prelimRange: null }), "AG:40", "범위 null → AG 그대로"); }
+// 범위가 한 가지인 기관은 꼬리표가 일부여도 AG
+{ const h = rh(mkR("X", "지자체", 10, 3), mk("X", "지자체", 30));
+  eq(pick(h, { at: "지자체", canonicalAg: "X", prelimRange: 3 }), "AG:40", "single-range agency keeps AG"); }
+// 다른 범위 꼬리표가 5% 미만이면 단일 범위로 본다(경기도고양교육지원청 ±3 103·±2 1건)
+{ const h = rh(mkR("X", "지자체", 30, 3), mkR("X", "지자체", 1, 2), mk("X", "지자체", 9));
+  eq(pick(h, { at: "지자체", canonicalAg: "X", prelimRange: 3 }), "AG:40", "rare other-range tag (<5%) keeps AG"); }
+// 범위 혼합 기관은 같은 범위 기관 기록
+{ const h = rh(mkR("Y", "조달청", 35, 2), mkR("Y", "조달청", 35, 3));
+  eq(pick(h, { at: "조달청", canonicalAg: "Y", prelimRange: 2 }), "AG_R:35", "mixed agency uses AG_R");
+  eq(pick(h, { at: "조달청", canonicalAg: "Y", prelimRange: 3 }), "AG_R:35", "mixed agency uses AG_R (±3)"); }
+// 혼합인데 같은 범위가 30건 미만 → 범위 전체
+{ const h = rh(mkR("Z", "조달청", 5, 2), mkR("Z", "조달청", 40, 3), mkR("Q", "지자체", 55, 2));
+  eq(pick(h, { at: "조달청", canonicalAg: "Z", prelimRange: 2 }), "R:60", "mixed agency thin → R"); }
+// 카드 범위가 기관 평소 범위와 다르면 혼합으로 보고 범위 전체
+{ const h = rh(mkR("W", "지자체", 40, 3), mkR("Q", "지자체", 55, 2));
+  eq(pick(h, { at: "지자체", canonicalAg: "W", prelimRange: 2 }), "R:55", "card range differs from agency range"); }
+// 기록 30건 미만 기관: 범위 있으면 기관유형 대신 범위 전체, 없으면 지금처럼 기관유형
+{ const h = rh(mkR("S", "지자체", 10, 3), mkR("W", "지자체", 40, 3));
+  eq(pick(h, { at: "지자체", canonicalAg: "S", prelimRange: 3 }), "R:50", "small agency → R instead of AT");
+  eq(pick(h, { at: "지자체", canonicalAg: "S" }), "AT:50", "small agency without range → AT"); }
+// 범위 전체도 30건 미만이면 null
+{ const h = rh(mk("S2", "교육청", 10), mkR("T", "교육청", 20, 2));
+  eq(pick(h, { at: "교육청", canonicalAg: "S2", prelimRange: 2 }), "null", "R pool too small → null"); }
+// 2·3 외 값은 꼬리표·카드 범위로 치지 않는다
+{ const h = rh(mkR("V", "지자체", 40, 4));
+  eq(pick(h, { at: "지자체", canonicalAg: "V", prelimRange: 5 }), "AG:40", "invalid card range = 범위 없음");
+  eq(pick(h, { at: "지자체", canonicalAg: "V", prelimRange: 3 }), "AG:40", "invalid record tag ignored"); }
+// 저장 스냅샷은 범위를 쓰지 않는다(업로드 시점 값 고정 — 스펙 §2 비목표)
+{ const h = rh(mkR("Y", "조달청", 35, 2), mkR("Y", "조달청", 35, 3));
+  const base = { at: "조달청", canonicalAg: "Y", ba: 2e8, av: 0, effFr: 89.745, bid: 1.8e8, jongsim: false, withSafeLine: false };
+  eq(JSON.stringify(passRiskSnapshot(h, { ...base, prelimRange: 2 })), JSON.stringify(passRiskSnapshot(h, base)), "passRiskSnapshot ignores prelimRange");
+  eq(passRiskSnapshot(h, { ...base, prelimRange: 2 }).floor_risk_grain, "AG", "스냅샷 grain AG"); }
+
 console.log(bad === 0 ? "OK passProb all cases" : `FAIL ${bad}`);
 process.exit(bad === 0 ? 0 : 1);

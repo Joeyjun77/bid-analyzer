@@ -21,31 +21,57 @@ function isoDaysBefore(todayIso, days) {
   return d.toISOString().slice(0, 10);
 }
 
-// records → { ag: {발주기관: 오름차순 사정률[]}, at: {유형: 오름차순 사정률[]} }
+const okRange = (v) => (v === 2 || v === 3 || v === "2" || v === "3" ? Number(v) : null);
+const MIX_SHARE = 0.05; // 기관 꼬리표 중 카드와 다른 범위가 이 비율 이상이면 '범위 혼합 기관'
+
+// records → { ag: {발주기관: 오름차순 사정률[]}, at: {유형: 오름차순 사정률[]},
+//   agR: {"기관|범위": []}, r: {2: [], 3: []}, agRanges: {기관: {2: 건수, 3: 건수}} }
+// 범위(prelim_range 2|3)는 m91이 예비가격 세트로 붙인 꼬리표 — 스펙 .scratch/prelim-range-passprob/spec.md §5.3
 export function buildAdjHistory(records, todayIso) {
   const from = isoDaysBefore(todayIso, PASS_PROB_WINDOW_DAYS);
-  const ag = {}, at = {};
-  for (const r of records || []) {
-    if (!r || r.is_excluded === true || r.ar1 == null || r.ar1 === "") continue;
-    const od = r.od ? String(r.od).slice(0, 10) : null;
+  const ag = {}, at = {}, agR = {}, r = {}, agRanges = {};
+  for (const rec of records || []) {
+    if (!rec || rec.is_excluded === true || rec.ar1 == null || rec.ar1 === "") continue;
+    const od = rec.od ? String(rec.od).slice(0, 10) : null;
     if (!od || od < from || od > todayIso) continue;
-    const ar1 = Number(r.ar1);
+    const ar1 = Number(rec.ar1);
     if (!isFinite(ar1) || ar1 < 95 || ar1 > 105) continue;
     const adj = Math.round((ar1 - 100) * 1e4) / 1e4;
-    const k = r.canonical_ag || r.ag;
+    const k = rec.canonical_ag || rec.ag;
     if (k) (ag[k] || (ag[k] = [])).push(adj);
-    if (r.at) (at[r.at] || (at[r.at] = [])).push(adj);
+    if (rec.at) (at[rec.at] || (at[rec.at] = [])).push(adj);
+    const rng = okRange(rec.prelim_range);
+    if (rng) {
+      (r[rng] || (r[rng] = [])).push(adj);
+      if (k) {
+        (agR[`${k}|${rng}`] || (agR[`${k}|${rng}`] = [])).push(adj);
+        const c = agRanges[k] || (agRanges[k] = { 2: 0, 3: 0 });
+        c[rng]++;
+      }
+    }
   }
   const asc = (a, b) => a - b;
-  for (const k in ag) ag[k].sort(asc);
-  for (const k in at) at[k].sort(asc);
-  return { ag, at };
+  for (const m of [ag, at, agR, r]) for (const k in m) m[k].sort(asc);
+  return { ag, at, agR, r, agRanges };
 }
 
-// 발주기관(minN 이상) → 기관유형(minN 이상) → null
-export function resolveAdjHistory(hist, { at, canonicalAg }, minN = PASS_PROB_MIN_N) {
+// 범위 없는 카드: 발주기관(minN 이상) → 기관유형(minN 이상) → null (기존 그대로)
+// 범위(prelimRange 2|3) 있는 카드: 기관 기록 minN 이상이고 다른 범위 꼬리표가 5% 미만이면 기관 전체(AG, 기존과 같음),
+//   범위 혼합 기관이면 같은 범위 기관 기록(AG_R) → 같은 범위 전체(R), 기관 기록 minN 미만이면 기관유형 대신 R → null
+export function resolveAdjHistory(hist, { at, canonicalAg, prelimRange }, minN = PASS_PROB_MIN_N) {
   if (!hist) return null;
   const a = canonicalAg ? hist.ag[canonicalAg] : null;
+  const rng = okRange(prelimRange);
+  if (rng && hist.r) {
+    if (a && a.length >= minN) {
+      const c = hist.agRanges?.[canonicalAg], tagged = c ? c[2] + c[3] : 0;
+      if (!tagged || c[rng === 2 ? 3 : 2] / tagged < MIX_SHARE) return { grain: "AG", n: a.length, arr: a };
+      const ar = hist.agR[`${canonicalAg}|${rng}`];
+      if (ar && ar.length >= minN) return { grain: "AG_R", n: ar.length, arr: ar };
+    }
+    const p = hist.r[rng];
+    return p && p.length >= minN ? { grain: "R", n: p.length, arr: p } : null;
+  }
   if (a && a.length >= minN) return { grain: "AG", n: a.length, arr: a };
   const t = at ? hist.at[at] : null;
   if (t && t.length >= minN) return { grain: "AT", n: t.length, arr: t };
