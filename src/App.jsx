@@ -34,7 +34,8 @@ import { useAuth, getSession } from "./auth.js";
 //   기준 기록 키: DB가 저장 시 붙이는 canonical_ag와 같은 값(normalizeAgencyName = DB normalize_agency_name과 같은 규칙).
 //     업로드 직후의 행에는 canonical_ag가 아직 없다 — ag를 그대로 쓰면 교육청·조달청 13%가 기관유형 기준으로 떨어진다.
 //   요율: 개찰일 기준 현재 요율표 + 현재 자사 점수. bid_predictions에는 공고일이 저장되지 않아 세 곳 모두 개찰일로 통일한다.
-const passKeyOf=(x)=>({at:x.at,canonicalAg:x.canonical_ag||normalizeAgencyName(x.ag)});
+// prelimRange: 대기 예측의 예비가격 범위(m91·fn-collect-bssamt v4) — ±2% 카드만 같은 범위 기록으로 계산(passProb.js). 저장 스냅샷은 이 키를 쓰지 않는다.
+const passKeyOf=(x)=>({at:x.at,canonicalAg:x.canonical_ag||normalizeAgencyName(x.ag),prelimRange:x.prelim_range??null});
 const passEffFrOf=(x,ownScore)=>calcEffectiveFloorRate(x.at,eraFR(x.at,Number(x.ep)||Number(x.ba),x.open_date||new Date().toISOString().slice(0,10)),ownScore);
 
 // ─── 컴포넌트 ──────────────────────────────────────────────
@@ -888,7 +889,7 @@ export default function App(){
   // 개찰 전(pending)만 — 분포가 오늘 기준이라 개찰 뒤 카드엔 자기 결과가 섞인다. 기관 기록(AG)일 때만 — 기관유형(AT)이면 고양 분포가 아니다.
   const cardGoyangDist=cardPred&&cardRec&&!cardRec.jongsim&&cardRec.passPct!=null&&cardPred.match_status==="pending"&&goyangAgs?.has((cardPred.ag||"").trim())
     ?resolveAdjHistory(adjHist,passKeyOf(cardPred)):null;
-  const cardGoyang=cardGoyangDist?.grain==="AG"
+  const cardGoyang=(cardGoyangDist?.grain==="AG"||cardGoyangDist?.grain==="AG_R")
     ?goyangBand(cardGoyangDist,{bid:cardRec.bid,ba:cardPred.ba,av:cardPred.av,effFr:passEffFrOf(cardPred,ownScore)}):null;
   const fmtRelTime=(iso)=>{if(!iso)return null;const d=Date.now()-new Date(iso).getTime();const m=Math.floor(d/60000);if(m<1)return"방금";if(m<60)return m+"분 전";const h=Math.floor(m/60);if(h<24)return h+"시간 전";return new Date(iso).toLocaleDateString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})};
 

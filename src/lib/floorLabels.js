@@ -24,3 +24,11 @@ export function floorPassLabel(risk) {
   const d = r < 10 ? 1 : 0;
   return (100 - Number(r.toFixed(d))).toFixed(d) + "%";
 }
+
+// 카드 '통과 확률 표본' 문구 — grain은 passProb.resolveAdjHistory 반환값, range는 카드의 예비가격 범위(AG_R·R일 때)
+export function distSampleLabel({ grain, n, range }) {
+  if (n == null) return "과거 기록 부족";
+  const where = grain === "AG" ? "이 발주기관" : grain === "AG_R" ? `이 발주기관 · 예비가격 ±${range}%`
+    : grain === "R" ? `예비가격 ±${range}% 전체` : "기관유형";
+  return `${n}건 · ${where}`;
+}

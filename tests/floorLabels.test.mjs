@@ -1,4 +1,4 @@
-import { riskLabel, floorPassPct, floorPassLabel } from "../src/lib/floorLabels.js";
+import { riskLabel, floorPassPct, floorPassLabel, distSampleLabel } from "../src/lib/floorLabels.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${got} expect ${exp}`); bad++; } };
@@ -36,6 +36,13 @@ for (let i = 100; i < 9500; i++) {
   const a = parseFloat(riskLabel(r)), b = parseFloat(floorPassLabel(r));
   if (Math.abs(a + b - 100) > 1e-9) { console.error(`XX 합≠100 at r=${r}: ${riskLabel(r)} + ${floorPassLabel(r)}`); bad++; break; }
 }
+
+// 통과 확률 표본 문구 (예비가격 범위별 분포, .scratch/prelim-range-passprob/spec.md §5.3)
+eq(distSampleLabel({ grain: "AG", n: 120 }), "120건 · 이 발주기관", "AG");
+eq(distSampleLabel({ grain: "AT", n: 900 }), "900건 · 기관유형", "AT");
+eq(distSampleLabel({ grain: "AG_R", n: 35, range: 2 }), "35건 · 이 발주기관 · 예비가격 ±2%", "AG_R");
+eq(distSampleLabel({ grain: "R", n: 496, range: 2 }), "496건 · 예비가격 ±2% 전체", "R");
+eq(distSampleLabel({ grain: "AG", n: null }), "과거 기록 부족", "표본 없음");
 
 console.log(bad === 0 ? "OK floorLabels all cases" : `FAIL ${bad}`);
 process.exit(bad === 0 ? 0 : 1);

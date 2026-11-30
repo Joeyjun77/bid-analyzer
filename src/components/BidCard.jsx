@@ -4,7 +4,7 @@
 import React, { useState, useMemo } from "react";
 import { C } from "../lib/constants.js";
 import { tc, normalizeAgencyName } from "../lib/utils.js";
-import { floorPassLabel } from "../lib/floorLabels.js";
+import { floorPassLabel, distSampleLabel } from "../lib/floorLabels.js";
 import { calcEffectiveFloorRate, formatFloorDual } from "../lib/effectiveFloor.js";
 import { resolvePcDist, pcWinRateOf, PC_GRAIN_LABELS } from "../lib/participantCount.js";
 import { predConfidenceV2 } from "../lib/predConfidence.js";
@@ -167,7 +167,7 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
           <button onClick={() => setShowWhy(v => !v)} style={actBtn}>{showWhy ? "▾" : "▸"} 근거</button>
           {showWhy && (
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid " + C.bdr }}>
-              <div style={row}><span>통과 확률 표본</span><span style={mono}>{r.distN != null ? `${r.distN}건 · ${r.distGrain === "AG" ? "이 발주기관" : "기관유형"}` : "과거 기록 부족"}</span></div>
+              <div style={row}><span>통과 확률 표본</span><span style={mono}>{distSampleLabel({ grain: r.distGrain, n: r.distN, range: d.prelim_range })}</span></div>
               <div style={row}><span>신뢰도</span><span style={mono}>{conf.level === "high" ? "높음" : conf.level === "med" ? "보통" : "데이터 부족"}{conf.srcLabel ? ` · ${conf.srcLabel}` : ""}</span></div>
               <div style={row}><span>옛 엔진 보수안 (참고)</span><span style={mono}>{d.rec_adj_p75 != null ? `${pct4(d.rec_adj_p75)} · ${won(d.rec_bid_p75)}` : "—"}</span></div>
               <div style={row}><span>자사 유효 하한율</span><span style={mono}>{fr ? formatFloorDual(fr, effFr) : "—"}</span></div>
