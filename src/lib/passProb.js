@@ -66,7 +66,7 @@ export function resolveAdjHistory(hist, { at, canonicalAg, prelimRange }, minN =
   if (rng === 2 && hist.r) {
     if (a && a.length >= minN) {
       const c = hist.agRanges?.[canonicalAg], tagged = c ? c[2] + c[3] : 0;
-      if (!tagged || c[rng === 2 ? 3 : 2] / tagged < MIX_SHARE) return { grain: "AG", n: a.length, arr: a };
+      if (!tagged || c[3] / tagged < MIX_SHARE) return { grain: "AG", n: a.length, arr: a };
       const ar = hist.agR[`${canonicalAg}|${rng}`];
       if (ar && ar.length >= minN) return { grain: "AG_R", n: ar.length, arr: ar };
     }
