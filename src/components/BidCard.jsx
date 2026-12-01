@@ -131,7 +131,7 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
                   <div style={{ marginTop: 4, color: RED }}>1위 분포 평균을 겨냥한 값이라 하한 미달 탈락 위험이 큽니다. 2025~ 경기·경기북부 본부 452건 백테스트: 1위 가능 3→13건, 하한 미달 6→203건 (같은 기간에서 고른 후보 — 독립 검증 아님).</div>
                 </div>
               )}
-              <div style={{ marginTop: 6, fontSize: 11, color: C.txm }}>{modeA ? "전환 전 기준(1위 분포 평균 겨냥)으로 계산된 행입니다. 하한 통과 확률로 안전 여부를 함께 보세요." :"목표는 하한 미달 탈락 방지입니다. 1위는 추첨에 가깝습니다."}</div>
+              <div style={{ marginTop: 6, fontSize: 11, color: C.txm }}>{modeA ? "안전 여유 없이 1위 사정률 쪽을 겨냥한 값입니다. 실제 사정률이 이보다 높으면 하한 미달로 탈락합니다(1위 분포 평균 방식의 과거 하한 통과 약 58%, 651건) — 하한 통과 확률을 함께 보세요." :"목표는 하한 미달 탈락 방지입니다. 1위는 추첨에 가깝습니다."}</div>
               {cands && (
                 <div style={{ marginTop: 4 }}>
                   <button onClick={() => setShowCmp(v => !v)} style={actBtn}>{showCmp ? "▾" : "▸"} 과거 기록 비교 (투찰 기준별)</button>
@@ -170,13 +170,13 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
           {showWhy && (
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid " + C.bdr }}>
               <div style={row}><span>통과 확률 표본</span><span style={mono}>{distSampleLabel({ grain: r.distGrain, n: r.distN, range: d.prelim_range })}</span></div>
-              {winLabel && <div style={row}><span>실측 1순위율 (과거 기록 집계 · 추천 자리 부근인 발주처 평균 +1.0~1.3%p 기준 · 낙찰 보장 아님)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{winLabel}</span></div>}
+              {winLabel && <div style={row}><span>실측 1순위율 (과거 기록 집계 · 안착안 자리인 발주처 평균 +1.0~1.3%p 기준 · 낙찰 보장 아님)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{winLabel}</span></div>}
               <div style={row}><span>신뢰도</span><span style={mono}>{conf.level === "high" ? "높음" : conf.level === "med" ? "보통" : "데이터 부족"}{conf.srcLabel ? ` · ${conf.srcLabel}` : ""}</span></div>
               <div style={row}><span>옛 엔진 보수안 (참고)</span><span style={mono}>{d.rec_adj_p75 != null ? `${pct4(d.rec_adj_p75)} · ${won(d.rec_bid_p75)}` : "—"}</span></div>
               <div style={row}><span>자사 유효 하한율</span><span style={mono}>{fr ? formatFloorDual(fr, effFr) : "—"}</span></div>
               <div style={row}><span>자사 하한금액 참고값 (자사 유효 하한율·사정률 100% 가정 — 실제 하한가는 개찰 때 예정가격으로 정해짐)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{won(floorBid)}</span></div>
               {modeA && d.b_pred_adj != null && Number(d.b_pred_adj) !== Number(r.adj) && (
-                <div style={row}><span>V2 공략안</span><span style={mono}>{pct4(d.b_pred_adj)} · {won(d.b_pred_bid_amount)}</span></div>
+                <div style={row}><span>{d.b_pred_mode === "B" ? "안착안 (하한 통과 95% 기준 · 참고)" : "V2 공략안"}</span><span style={mono}>{pct4(d.b_pred_adj)} · {won(d.b_pred_bid_amount)}</span></div>
               )}
             </div>
           )}

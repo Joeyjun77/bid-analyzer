@@ -94,6 +94,7 @@ FROM base;
 - 1차(shown): 직전 push 시 기록된 shown MAE와 비교 (없으면 14일 전 shown MAE를 baseline으로)
   - 신규 MAE > baseline + 0.005 → WARN / > baseline + 0.02 → FAIL
   - **재기준화 2026-10-21(사용자 승인)**: 군시설 외 메인 추천이 안착안으로 바뀌어 `bid1st_v2_src LIKE 'modeB(%'`(또는 `bid1st_v2_grain='m63'`) 행은 shown MAE가 설계상 약 1.30이다. shown 비교는 이 표지로 **새 정의 / 옛 정의를 나눠 같은 정의끼리만** 하고, 경계를 넘는 비교(옛 baseline 대 새 정의 섞인 값)는 FAIL 사유로 쓰지 않는다. 새 정의 행의 1차 지표는 하한통과율(기대 약 95%, 85% 미만 WARN)이다. 근거 evaluate.md §4.
+  - **재기준화 2026-12-01(사용자 결정)**: 메인 추천을 전 기관 1위 분포 평균 겨냥으로 되돌렸다. `bid1st_v2_src NOT LIKE 'modeB(%'` 행(10/21 이전 행과 같은 정의, 복귀 이후분만 보려면 `created_at >= '2026-12-01'` 추가)은 하한통과율 기대 약 55~58%·shown MAE 약 0.59다. 이 행에는 85% 기준을 쓰지 않고 45% 미만(n≥30)만 WARN으로 본다. 안착안 행(src `modeB(…)`)과 섞어 비교하지 않는다. 근거 evaluate.md §4.
 - 보조(opt): 같은 방식으로 opt끼리 비교하되 악화는 WARN까지만
 - n=0이면 "판정 불가(표본 0)"로 명시 보고
 

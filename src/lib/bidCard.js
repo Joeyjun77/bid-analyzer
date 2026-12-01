@@ -27,9 +27,9 @@ export function recOfPred(p, deps) {
       passPct = deps.passProbPct(dist, deps.impliedAdjOfBid({ bid: Number(bid), ba: Number(p.ba), av: Number(p.av) || 0, effFr: deps.passEffFrOf(p, deps.ownScore) }));
     }
   }
-  // A(공략)는 메인 추천이 옛 방식인 업로드 행에만 — 안착안 메인(src "modeB(…)")과 추천을 안 보여 주는 자동 예측은 b_pred_mode와 무관하게 B (.scratch/military-anchor/spec.md)
-  const legacyA = p.source === "file_upload" && !/^modeB\(/.test(p.bid1st_v2_src || "") && (p.b_pred_mode || (p.at === "군시설" ? "A" : "B")) === "A";
-  const mode = legacyA ? "A" : "B";
+  // A(공략) = 메인 추천이 1위 분포 평균 겨냥인 업로드 행, B(안착) = 안착안 메인으로 저장된 행(src "modeB(…)")과 자동 예측.
+  // 발주유형·b_pred_mode로 정하지 않는다 — 2026-12-01 메인 추천을 1위 겨냥으로 되돌려 새 업로드 행은 전 기관 A다.
+  const mode = p.source === "file_upload" && !/^modeB\(/.test(p.bid1st_v2_src || "") ? "A" : "B";
   return { adj, bid, passPct, jongsim, estimated, floorSafe, source: p.source, mode, distN, distGrain };
 }
 
@@ -39,6 +39,7 @@ export const KEPCO_ATTACK_AGENCIES = ["한국전력공사 경기본부", "한국
 // 업로드·개찰 전 행만(자동 예측은 서버값·A값 누락 가능, 개찰 후는 분포에 결과가 섞임). 분포는 백테스트와 같은 발주기관 단위(AG).
 // modeResolution을 넘기지 않아 recommendV2는 항상 안착 분기 — 목표만 0.5라 사정률 ≈ 1위 분포 평균.
 // mainBid = 메인 추천 투찰금 — 메인이 없거나 공격안이 더 낮지 않으면 보이지 않는다(보조 줄이 메인 없이 서거나 더 보수적이 되지 않게).
+// 2026-12-01부터 메인 추천도 1위 분포 평균 겨냥이라, 호출부(App.jsx)가 안착 모드(B) 카드에서만 부른다 — 공략 모드 메인 옆에 "안착안 대비" 경고가 서지 않게.
 export function attackOfPred(p, deps, mainBid) {
   if (!p || p.at !== "한전" || p.source !== "file_upload" || p.match_status !== "pending" || !mainBid) return null;
   const ag = p.canonical_ag || p.ag, ba = Number(p.ba), fr = Number(p.pred_floor_rate);

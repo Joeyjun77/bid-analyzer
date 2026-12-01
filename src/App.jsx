@@ -783,7 +783,7 @@ export default function App(){
         const results=items.map(item=>{
           const p=predictV5({at:item.at,agName:item.ag,ba:item.ba,ep:item.ep,av:item.av,ownScore,od:item.notice_date||item.open_date},allS.ts,allS.as,bidDetails,agencyPred,floorBench);
           const rec=recommendAssumedAdj({at:item.at,agName:item.ag,ba:item.ba,ep:item.ep,av:item.av,ownScore,od:item.notice_date||item.open_date},allS.ts,allS.as,curAgAss);
-          // 메인 추천: 전 기관 하한 통과 95% 안착안 (recommendMain, 2026-10-21 · 군시설 2026-10-31)
+          // 메인 추천: 전 기관 1위 사정률 분포 평균 겨냥 (recommendMain, 2026-12-01 복귀 — 10/21~11/30은 안착안)
           const fr=p?p.fr:eraFR(item.at,item.ep||item.ba,item.notice_date||item.open_date||new Date().toISOString().slice(0,10));
           const v2=recommendMain(
             {at:item.at,agName:item.ag,ba:item.ba,ep:item.ep,av:item.av,fr},
@@ -1463,7 +1463,7 @@ export default function App(){
     </div>}
 
     {/* ═══ 나라장터 공고 탭 ═══ */}
-    {cardPred&&<BidCard pred={cardPred} rec={cardRec} attack={attackOf(cardPred,cardRec?.bid)} goyang={cardGoyang} recs={g2bRecs} pcDistMap={pcDistMap} winProbMap={winProbMap} ownScore={ownScore} accuracyMap={accuracyMap} onClose={()=>setCardPredId(null)} onOpenG2B={(ag)=>{setG2bAgency(ag);setCardPredId(null);setTab("g2b_sheet")}}/>}
+    {cardPred&&<BidCard pred={cardPred} rec={cardRec} attack={cardRec?.mode==="B"?attackOf(cardPred,cardRec?.bid):null} goyang={cardGoyang} recs={g2bRecs} pcDistMap={pcDistMap} winProbMap={winProbMap} ownScore={ownScore} accuracyMap={accuracyMap} onClose={()=>setCardPredId(null)} onOpenG2B={(ag)=>{setG2bAgency(ag);setCardPredId(null);setTab("g2b_sheet")}}/>}
     {tab==="performance"&&<PerformanceTab recs={recs} bidDetails={bidDetails} winMon={winMon}/>}
     {tab==="notices"&&<NoticesTab
       notices={notices}

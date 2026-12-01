@@ -14,7 +14,7 @@ export function resolveWinProb(map, { at, canonicalAg }) {
   return row && !row.excluded ? row : null;
 }
 
-// 지금 메인 추천 자리(안착안, win_anchor_pct) 기준
+// 안착안 자리(win_anchor_pct) 기준 — 2026-12-01부터 업로드 예측의 메인 추천 자리(1위 평균)와는 다르다
 export function winProbLabel(row) {
   if (!row) return null;
   const n = (v) => Number(v).toLocaleString("en-US");

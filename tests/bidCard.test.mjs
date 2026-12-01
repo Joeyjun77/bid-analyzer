@@ -21,7 +21,7 @@ const matched = { ...up, id: 4, match_status: "matched" };
 const r1 = recOfPred(up, deps);
 eq(calls, 1, "업로드 예측은 getFinal 1회"); eq(r1.bid, 950, "bid1st 우선"); eq(r1.adj, 0.5, "사정률");
 eq(r1.passPct, 96.4, "통과 확률"); eq(r1.distN, 3, "표본 수"); eq(r1.distGrain, "AG", "표본 단위");
-eq(r1.mode, "B", "기본 모드"); eq(r1.estimated, false, "업로드는 확정"); eq(r1.floorSafe, true, "자격 판정 전달");
+eq(r1.mode, "A", "업로드 기본 모드 = 공략(1위 겨냥, 2026-12-01 복귀)"); eq(r1.estimated, false, "업로드는 확정"); eq(r1.floorSafe, true, "자격 판정 전달");
 const r2 = recOfPred(auto, deps);
 eq(calls, 1, "자동 예측은 getFinal 미호출(보정 2겹 금지)"); eq(r2.adj, 1.1357, "저장 안착안"); eq(r2.bid, 905, "저장 투찰금");
 eq(r2.estimated, true, "추정"); eq(r2.passPct, 96.4, "자동 예측도 같은 통과 확률 경로");
@@ -31,8 +31,11 @@ eq(recOfPred({ ...auto, av: "0" }, deps).estimated, true, "A값 0이면 여전�
 eq(recOfPred(autoA, deps).adj, null, "자동 예측 mode A는 비움"); eq(calls, 1, "여전히 미호출");
 eq(recOfPred({ ...auto, source: "g2b_manual" }, deps).adj, 1.1357, "수동 등록도 저장값만"); eq(calls, 1, "g2b_manual도 미호출");
 eq(recOfPred(matched, deps).bid, 950, "matched도 계산(예측 기록 카드)");
-eq(recOfPred({ ...up, at: "군시설" }, deps).mode, "A", "군시설 정적 모드 A");
-eq(recOfPred({ ...up, b_pred_mode: "B", at: "군시설" }, deps).mode, "B", "저장 모드 우선");
+eq(recOfPred({ ...up, at: "군시설" }, deps).mode, "A", "군시설도 공략");
+// 2026-12-01 메인 추천을 1위 분포 평균 겨냥으로 되돌림: 카드 모드는 발주유형·b_pred_mode가 아니라 메인 추천 src로만 정한다
+eq(recOfPred({ ...up, b_pred_mode: "B", at: "군시설" }, deps).mode, "A", "b_pred_mode는 메인 모드를 정하지 않는다");
+eq(recOfPred({ ...up, b_pred_mode: "B", bid1st_v2_src: "경기도 고양시 S2(37건)" }, deps).mode, "A", "군시설 외 1위 겨냥 메인도 공략");
+eq(recOfPred({ ...up, b_pred_mode: "B", bid1st_v2_src: "modeB(23건 · μ=-0.2862 · σ=0.9218)" }, deps).mode, "B", "안착안 메인으로 저장된 옛 행은 안착");
 // 군시설 메인 추천 안착안 전환(.scratch/military-anchor/spec.md): 메인 src가 modeB(…)면 b_pred_mode A여도 안착 모드
 eq(recOfPred({ ...up, at: "군시설", b_pred_mode: "A", bid1st_v2_src: "modeB(24건 · μ=0.1000 · σ=0.5500)" }, deps).mode, "B", "군시설 안착안 메인은 B");
 eq(recOfPred({ ...up, at: "군시설", b_pred_mode: "A", bid1st_v2_src: "제1보병사단 S1(84건)" }, deps).mode, "A", "옛 군시설 메인은 A 유지");

@@ -831,14 +831,13 @@ export function lookupWin1stDist(at,agName,baSeg,distMap){
   return null;
 }
 
-// ─── 메인 추천 (2026-10-21 안착안 교체, .scratch/main-rec-anchor/spec.md) ───
-// 전 기관: 하한 통과 95% 안착안(recommendV2 Mode B). 1위 평균 겨냥은 1순위를 못 늘리고(추첨) 통과율만 낮췄다.
-// 군시설도 2026-10-31부터 같다(.scratch/military-anchor/spec.md — 워크포워드 n1,661 하한 미달 50.3→2.1%, 1위 13→12).
-// 반환 형태는 recommendBid1st와 같다(auto·distribution) — 저장 매핑 무변경.
+// ─── 메인 추천 ───
+// 2026-12-01 사용자 결정: 전 기관 1위 사정률 분포 평균 겨냥(recommendBid1st)으로 복귀 — 10/21 이전과 같은 호출.
+// 대가는 알고 고른 것: 매칭 실측 하한 통과 안착안 91.4%(n140) vs 이 방식 57.6%(n651), 1위 가능은 둘 다 추첨 수준(1·2건).
+// 안착안(하한 통과 95%, recommendV2 Mode B)은 b_pred_* 열에 계속 저장되고 카드 근거 줄에 참고로 보인다.
+// 이력: 10/21 군시설 외 → 안착안(.scratch/main-rec-anchor/spec.md), 10/31 군시설도 안착안(.scratch/military-anchor/spec.md).
 export function recommendMain(bid,context){
-  const v=recommendV2(bid,{distMap:context?.distMap,ownScore:context?.ownScore});
-  if(!v||v.adj==null)return null;
-  return{auto:{adj:v.adj,bid:v.bid,winProb:null,floorSafe:v.floor_safe},distribution:{grain:v.dist_grain,src:v.src}};
+  return recommendBid1st(bid,context,{enableMonteCarlo:false});
 }
 
 // ─── Phase 23-9 메인: recommendBid1st ───────────────────────────
