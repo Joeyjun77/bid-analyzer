@@ -810,14 +810,17 @@ export function baSegOf(ba){
 // 반환: {n, mean, std, grain, src} 또는 null
 export function lookupWin1stDist(at,agName,baSeg,distMap){
   if(!distMap)return null;
-  const ag_ba_key=`${agName}|${baSeg}`;
+  // 분포 맵(win1st_dist_map)의 기관 키는 정규화 이름(canonical_ag)이다. 업로드 경로는 원래 이름을 넘기므로 여기서 맞춘다 —
+  // 안 맞추면 "경기도교육청 ○○교육지원청"·"조달청 ○○지방조달청"이 기관 분포를 못 찾고 유형 평균으로 떨어진다(2026-12-01: 교육청 98/104·조달청 29/30건).
+  const ag=normalizeAgencyName(agName)||agName;
+  const ag_ba_key=`${ag}|${baSeg}`;
   if(distMap.agBa&&distMap.agBa[ag_ba_key]){
     const v=distMap.agBa[ag_ba_key];
-    return{...v,grain:'AG_BA',src:`${agName} ${baSeg}(${v.n}건)`};
+    return{...v,grain:'AG_BA',src:`${ag} ${baSeg}(${v.n}건)`};
   }
-  if(distMap.ag&&distMap.ag[agName]){
-    const v=distMap.ag[agName];
-    return{...v,grain:'AG',src:`${agName}(${v.n}건)`};
+  if(distMap.ag&&distMap.ag[ag]){
+    const v=distMap.ag[ag];
+    return{...v,grain:'AG',src:`${ag}(${v.n}건)`};
   }
   const at_ba_key=`${at}|${baSeg}`;
   if(distMap.atBa&&distMap.atBa[at_ba_key]){
