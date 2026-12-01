@@ -34,7 +34,8 @@ DECLARE v_n integer;
 BEGIN
   DELETE FROM agency_win_prob WHERE true;
   WITH r AS (
-    SELECT COALESCE(canonical_ag, ag) AS ag, at, pc, od, ar1 - 100 AS a,
+    -- 기관유형은 저장값(at) 대신 현재 분류기로 다시 계산 — 저장값에는 군부대가 지자체·기타로 남아 있다(m96c)
+    SELECT COALESCE(canonical_ag, ag) AS ag, classify_agency_type(COALESCE(canonical_ag, ag)) AS at, pc, od, ar1 - 100 AS a,
            ((COALESCE(av,0) + (bp - COALESCE(av,0)) / NULLIF((floor_price - COALESCE(av,0)) / NULLIF(xp - COALESCE(av,0), 0), 0)) / ba - 1) * 100 AS b
     FROM bid_records
     WHERE ar1 IS NOT NULL AND COALESCE(is_excluded, false) = false AND od >= CURRENT_DATE - 1095
@@ -60,7 +61,9 @@ BEGIN
   )
   INSERT INTO agency_win_prob(grain, key, at, n, n_12m, n_my_12m, pc_med, center_adj, win_center_pct, win_anchor_pct, excluded)
   SELECT s.grain, s.key, s.at, s.n, s.n_12m, COALESCE(my.n, 0), round(s.pc_med::numeric), round(s.c, 4), round(s.wc, 3), round(s.wa, 3),
-         (s.pc_med >= 1000 AND s.wc > 0.5)  -- 발주처·기관유형 모두(LH·조달청 유형 평균도 해당)
+         -- 발주처·기관유형 모두(LH·조달청 유형 평균도 해당). 화면에 쓰는 추천 자리 값(wa)도 함께 본다(m96c — 경기도·서울지방조달청).
+         -- 참가 수가 비어 pc_med가 NULL이어도 갱신 전체가 실패하지 않게 false로 둔다.
+         COALESCE(s.pc_med >= 1000 AND GREATEST(s.wc, s.wa) > 0.5, false)
   FROM s LEFT JOIN my ON s.grain = 'AG' AND my.ag = s.key
   WHERE s.grain = 'AT' OR s.n >= 40;
   GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -69,21 +72,24 @@ END;
 $$;
 
 -- 성과 탭·투찰 카드 조회(로그인 사용자). 분기 표는 호출 때 계산한다(최근 6개 분기).
---   expected = 개찰 전에 올린 업로드 예측 전부에 앱 메인 추천 자리(안착안, win_anchor_pct)로 투찰했다고 가정한 1순위율 합
---              (발주처 행이 없거나 숨김이면 기관유형 값, 그것도 숨김이면 0) — 회사 1곳 기준, 추적용
---   actual   = 그 분기에 자사가 1순위인 공고 수(같은 공고의 업로드·자동 수집 중복은 개찰일·금액으로 한 번만)
+--   expected = 개찰 전에 올렸고 이미 개찰일이 지난 업로드 예측 전부에 앱 메인 추천 자리 부근(win_anchor_pct)으로 투찰했다고 가정한 1순위율 합
+--              (발주처 행이 있으면 그 값 — 숨김이면 0. 발주처 행이 없을 때만 기관유형 값, 그것도 숨김이면 0) — 회사 1곳 기준, 추적용
+--              카드(winProb.js)와 같은 규칙: 숨김 발주처를 기관유형 평균으로 대신하지 않는다(m96c)
+--   actual   = 그 분기에 자사가 1순위인 공고 수(같은 공고의 업로드·자동 수집 중복은 개찰일·금액으로 한 번만).
+--              예측을 올리지 않은 공고의 1순위도 포함한다 — 사용자가 보려는 값이 분기 낙찰 건수이기 때문(화면 안내문에 명시)
 CREATE OR REPLACE FUNCTION public.get_win_monitor()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $$
   WITH q AS (
     SELECT (date_trunc('quarter', CURRENT_DATE) - (i || ' months')::interval)::date AS q0 FROM generate_series(0, 15, 3) i
   ), up AS (
     SELECT date_trunc('quarter', p.open_date)::date AS q0, count(*) AS uploads,
-           sum(COALESCE(CASE WHEN a.excluded THEN NULL ELSE a.win_anchor_pct END, CASE WHEN t.excluded THEN NULL ELSE t.win_anchor_pct END, 0)) / 100 AS expected
+           sum(CASE WHEN a.key IS NOT NULL THEN CASE WHEN a.excluded THEN 0 ELSE a.win_anchor_pct END
+                    WHEN t.key IS NOT NULL AND NOT t.excluded THEN t.win_anchor_pct ELSE 0 END) / 100 AS expected
     FROM bid_predictions p
     LEFT JOIN agency_win_prob a ON a.grain = 'AG' AND a.key = COALESCE(p.canonical_ag, p.ag)
-    LEFT JOIN agency_win_prob t ON t.grain = 'AT' AND t.key = p.at
+    LEFT JOIN agency_win_prob t ON t.grain = 'AT' AND t.key = classify_agency_type(COALESCE(p.canonical_ag, p.ag))
     WHERE p.source = 'file_upload' AND NOT COALESCE(p.is_cancelled, false)
-      AND p.open_date >= (SELECT min(q0) FROM q) AND p.open_date < date_trunc('quarter', CURRENT_DATE) + interval '3 months'
+      AND p.open_date >= (SELECT min(q0) FROM q) AND p.open_date <= CURRENT_DATE  -- 아직 개찰하지 않은 공고는 기대에 넣지 않는다(실제와 같은 기간)
       AND (p.created_at AT TIME ZONE 'Asia/Seoul')::date <= p.open_date
     GROUP BY 1
   ), won AS (

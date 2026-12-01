@@ -170,7 +170,7 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
           {showWhy && (
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid " + C.bdr }}>
               <div style={row}><span>통과 확률 표본</span><span style={mono}>{distSampleLabel({ grain: r.distGrain, n: r.distN, range: d.prelim_range })}</span></div>
-              {winLabel && <div style={row}><span>이 발주처 실측 1순위율 (과거 기록 집계 · 지금 추천 자리 기준 · 낙찰 보장 아님)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{winLabel}</span></div>}
+              {winLabel && <div style={row}><span>실측 1순위율 (과거 기록 집계 · 추천 자리 부근인 발주처 평균 +1.0~1.3%p 기준 · 낙찰 보장 아님)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{winLabel}</span></div>}
               <div style={row}><span>신뢰도</span><span style={mono}>{conf.level === "high" ? "높음" : conf.level === "med" ? "보통" : "데이터 부족"}{conf.srcLabel ? ` · ${conf.srcLabel}` : ""}</span></div>
               <div style={row}><span>옛 엔진 보수안 (참고)</span><span style={mono}>{d.rec_adj_p75 != null ? `${pct4(d.rec_adj_p75)} · ${won(d.rec_bid_p75)}` : "—"}</span></div>
               <div style={row}><span>자사 유효 하한율</span><span style={mono}>{fr ? formatFloorDual(fr, effFr) : "—"}</span></div>
