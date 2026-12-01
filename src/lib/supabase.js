@@ -394,6 +394,15 @@ export async function sbFetchGoyangAgTexts(){
     return Array.isArray(v)?v.map(r=>typeof r==="string"?r:r.goyang_ag_texts):[];
   }catch(e){return [];}
 }
+// 발주처별 실측 1순위율 표 + 분기 기대 대 실제(m96 get_win_monitor). 실패 시 null — 화면은 해당 표·줄만 숨긴다.
+export async function sbFetchWinMonitor(){
+  try{
+    const res=await authedFetch("/rest/v1/rpc/get_win_monitor",{method:"POST",headers:JSON_H,body:"{}"});
+    if(!res.ok)return null;
+    const v=await res.json();
+    return v&&Array.isArray(v.agencies)?v:null;
+  }catch(e){return null;}
+}
 // 경쟁사 추적 — 발주처 최근 n건에서 특정 업체(co_no 정확 또는 co_name 부분)의 사정율 추이 배열. 실패 시 빈 배열.
 export async function sbFetchParticipantCompanyTrace(ag,query,n=30){
   try{

@@ -11,6 +11,7 @@ import { predConfidenceV2 } from "../lib/predConfidence.js";
 import { agencyRecentHistory, agencyTrend, capSigmaOfSrc, isLargeTender, distOfSrc, candidateBacktest, refDateOf } from "../lib/bidCard.js";
 import { roundExpectedPrice } from "../lib/fmtAdj.js";
 import { bidVerdict } from "../lib/rec1stPossible.js";
+import { resolveWinProb, winProbLabel } from "../lib/winProb.js";
 import ParticipantMatrixModal from "./ParticipantMatrixModal.jsx";
 
 const RED = "#e24b4a", GREEN = "#5dca96", GOLD = C.gold;
@@ -30,7 +31,7 @@ const actBtn = { marginTop: 10, fontSize: 12, fontWeight: 600, padding: "6px 14p
 // 고양 기준 띠(issue 06) 세 구간 문구 — 새 확률이 아니라 하한선 범위 안 위치만 말한다
 const GOYANG_TIER = { low: ["탈락 가능성 큼", RED], mid: ["예정가격에 따라 갈림", GOLD], high: ["대부분 통과", GREEN] };
 
-export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap, ownScore, accuracyMap, onClose, onOpenG2B }) {
+export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap, winProbMap, ownScore, accuracyMap, onClose, onOpenG2B }) {
   const [showWhy, setShowWhy] = useState(false);
   const [showMatrix, setShowMatrix] = useState(false);
   const [showCmp, setShowCmp] = useState(false);
@@ -50,6 +51,7 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
   const conf = predConfidenceV2(d.pred_source, accuracyMap, { at: d.at, ag: d.ag, ba: d.ba });
   const pc = pcDistMap && d.at && ba ? resolvePcDist(pcDistMap, { at: d.at, canonicalAg: ag, ba }) : null;
   const winRate = pc && d.at === "지자체" && pc.grain !== "AT_BA" ? pcWinRateOf(pc.p50) : null;
+  const winLabel = winProbLabel(resolveWinProb(winProbMap, { at: d.at, canonicalAg: ag }));
   const trend = agencyTrend(recs, ag, { openDate: d.open_date, today: new Date().toLocaleDateString("sv-SE") });
   const hist = agencyRecentHistory(recs, ag, 20, trend.ref); // 동향 줄과 같은 기준일 — 개찰 후 카드에 개찰 이후 결과가 섞이지 않게
   const mainSrc = d.source === "file_upload" ? d.bid1st_v2_src : d.b_pred_src;
@@ -168,6 +170,7 @@ export default function BidCard({ pred: d, rec, attack, goyang, recs, pcDistMap,
           {showWhy && (
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid " + C.bdr }}>
               <div style={row}><span>통과 확률 표본</span><span style={mono}>{distSampleLabel({ grain: r.distGrain, n: r.distN, range: d.prelim_range })}</span></div>
+              {winLabel && <div style={row}><span>이 발주처 실측 1순위율 (과거 기록 집계 · 지금 추천 자리 기준 · 낙찰 보장 아님)</span><span style={{ ...mono, whiteSpace: "nowrap", marginLeft: 8 }}>{winLabel}</span></div>}
               <div style={row}><span>신뢰도</span><span style={mono}>{conf.level === "high" ? "높음" : conf.level === "med" ? "보통" : "데이터 부족"}{conf.srcLabel ? ` · ${conf.srcLabel}` : ""}</span></div>
               <div style={row}><span>옛 엔진 보수안 (참고)</span><span style={mono}>{d.rec_adj_p75 != null ? `${pct4(d.rec_adj_p75)} · ${won(d.rec_bid_p75)}` : "—"}</span></div>
               <div style={row}><span>자사 유효 하한율</span><span style={mono}>{fr ? formatFloorDual(fr, effFr) : "—"}</span></div>

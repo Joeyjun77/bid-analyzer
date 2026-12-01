@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { C } from "../lib/constants.js";
 import { loadKeywords, saveKeywords, SMALL_PC_MAX } from "../lib/eligibility.js";
 import { aggregatePerformance, NEAR_GAP_MAX } from "../lib/performance.js";
+import { agencyRows } from "../lib/winProb.js";
 
 const PASS_OK = 0.9;
 const RED = "#e24b4a", GREEN = "#5dca96";
@@ -31,8 +32,75 @@ const SUMMARY_CARDS = [
   ["1위 근접률", (s) => s.nearRate, `통과 건 중 1위 투찰률과 ${NEAR_GAP_MAX}%p 이내였던 비율`, (s) => `통과 ${s.passed}건`],
 ];
 const periodLabel = (months) => (months.length ? `${months[months.length - 1]}~${months[0]}` : "업로드 없음");
+const quarterLabel = (q) => `${q.slice(0, 4)}년 ${Math.floor((Number(q.slice(5, 7)) - 1) / 3) + 1}분기`;
+const pct2 = (v) => Number(v).toFixed(2) + "%";
+const tableBox = { overflowX: "auto", background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8 };
+const secTitle = { fontSize: 13, fontWeight: 700, color: C.txt, margin: "20px 0 6px" };
+const note = { marginTop: 6, fontSize: 10, color: C.txd, lineHeight: 1.6 };
 
-export default function PerformanceTab({ recs, bidDetails }) {
+// 발주처별 실측 1순위율·분기 기대 대 실제(m96). 표시 전용 — 조회 실패(winMon=null)면 통째로 숨긴다.
+function WinMonitor({ winMon }) {
+  const [mineOnly, setMineOnly] = useState(true);
+  const rows = useMemo(() => agencyRows(winMon.agencies, { mineOnly }), [winMon, mineOnly]);
+  return (
+    <>
+      <div style={secTitle}>분기별 기대 대 실제 1순위</div>
+      <div style={tableBox}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead><tr>{["분기", "개찰 전 업로드 예측", "기대 1순위(건)", "실제 1순위(건)"].map((t, i) => <th key={t} style={th(i === 0 ? { textAlign: "left" } : {})}>{t}</th>)}</tr></thead>
+          <tbody>
+            {winMon.quarters.map((q) => (
+              <tr key={q.q} style={{ borderBottom: "1px solid " + C.bdr }}>
+                <td style={td({ textAlign: "left" })}>{quarterLabel(q.q)}</td>
+                <td style={td()}>{q.uploads}</td>
+                <td style={td()}>{Number(q.expected).toFixed(2)}</td>
+                <td style={td({ color: q.actual > 0 ? GREEN : C.txt })}>{q.actual}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={note}>
+        기대 = 그 분기에 개찰 전 올린 예측 전부를 앱 추천 자리에 투찰했다고 볼 때, 발주처별 실측 1순위율을 더한 값(회사 1곳 기준). 두 회사가 모두 투찰하면 기회는 회사마다 따로입니다.
+        실제 = 낙찰 기록에서 자사(태찬산업공사·이룸일렉트릭)가 1순위인 공고 수. 결과를 올리지 않은 공고는 세지 못합니다.
+      </div>
+
+      <div style={{ ...secTitle, display: "flex", alignItems: "center", gap: 10 }}>
+        <span>발주처별 실측 1순위율</span>
+        <button onClick={() => setMineOnly((v) => !v)} style={{ padding: "3px 10px", fontSize: 11, background: C.bg3, color: C.gold, border: "1px solid " + C.bdr, borderRadius: 4, cursor: "pointer" }}>
+          {mineOnly ? "전체 발주처 보기" : "예측을 올린 발주처만 보기"}
+        </button>
+      </div>
+      <div style={tableBox}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
+          <thead><tr>{["발주처", "기관유형", "최근 1년 공고", "최근 1년 내 예측", "참가 중앙값", "1순위율 · 추천 자리", "1순위율 · 분포 한가운데", "연 기대 1순위(건)"].map((t, i) => <th key={t} style={th(i < 2 ? { textAlign: "left" } : {})}>{t}</th>)}</tr></thead>
+          <tbody>
+            {rows.length === 0 && <tr><td colSpan={8} style={td({ textAlign: "center", color: C.txd, padding: 20 })}>해당 발주처 없음</td></tr>}
+            {rows.map((r) => (
+              <tr key={r.key} style={{ borderBottom: "1px solid " + C.bdr }}>
+                <td style={td({ textAlign: "left", fontFamily: "inherit" })}>{r.key}</td>
+                <td style={td({ textAlign: "left", fontFamily: "inherit", color: C.txm })}>{r.at}</td>
+                <td style={td()}>{r.n_12m}</td>
+                <td style={td()}>{r.n_my_12m}</td>
+                <td style={td()}>{Number(r.pc_med).toLocaleString("en-US")}곳</td>
+                <td style={td({ color: C.gold })}>{pct2(r.win_anchor_pct)}</td>
+                <td style={td()}>{pct2(r.win_center_pct)}</td>
+                <td style={td()}>{r.exp_year.toFixed(2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={note}>
+        최근 3년 낙찰 기록 집계(표본 40건 이상 발주처) — 그 자리에 투찰했다면 실제 하한가 이상이면서 1순위 금액보다 낮았을 공고의 비율입니다. 낙찰을 보장하지 않으며, 참가 자격·실적 요건은 반영하지 않습니다.
+        추천 자리 = 지금 앱 추천(안착안)이 놓이는 구간, 분포 한가운데 = 그 발주처 사정률 평균 ±0.25%p. 연 기대 = 최근 1년 공고 수 × 추천 자리 1순위율.
+        참가 1,000곳 이상인데 수치가 비정상적으로 높은 발주처는 낙찰 방식이 다를 수 있어 표에서 뺐습니다.{winMon.updated_at ? ` 갱신 ${String(winMon.updated_at).slice(0, 10)}.` : ""}
+      </div>
+    </>
+  );
+}
+
+export default function PerformanceTab({ recs, bidDetails, winMon }) {
   const [keywords, setKeywords] = useState(() => loadKeywords());
   const [kwInput, setKwInput] = useState(() => keywords.join(", "));
   const today = new Date().toISOString().slice(0, 10);
@@ -113,6 +181,8 @@ export default function PerformanceTab({ recs, bidDetails }) {
         <div>전체 투찰 {totals.bids}건 · 하한 미달 {totals.belowFloor}건 · 키워드 일치 {totals.eligibleBids}건(그중 통과 아님 {totals.eligibleNotPassed}건)</div>
         <div>관내·소경쟁 공고 수와 커버리지는 키워드 일치 공고 기준(타지역 소경쟁 공고는 자사 자격 밖). 소경쟁 투찰은 투찰 수·통과율에만 포함. 간격 = 통과 건의 자사 투찰률 − 1위 투찰률 중앙값(%p).</div>
       </div>
+
+      {winMon && <WinMonitor winMon={winMon} />}
     </div>
   );
 }
