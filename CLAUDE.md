@@ -126,7 +126,7 @@
   - 모두 UNIQUE NULLS NOT DISTINCT + RLS + service_role INSERT 정책
   - `lookup_agency_mode(at, canonical_ag, ba)` RPC — 3단계 fallback (AG_BA→AG→AT)
 - **DB 인프라 (예정)**: B2 시점 `bid_predictions` 모드 컬럼 6개 ADD, B0b 잔여 `m8_alter_phase17_add_floor_bidrate`
-- **모드 분기**: 군시설=A(WIN-zone 노림), 그 외=B(하한 안착). 단 메인 추천은 2026-12-01부터 전 기관 1위 사정률 분포 평균 겨냥(`recommendMain`=recommendBid1st, 사용자 결정 — 10/21~11/30은 안착안이었음, 경위 `.scratch/main-rec-revert/spec.md`). 안착안은 b_pred 열·카드 근거 줄에 참고로 남고, 층화 키는 `bid1st_v2_src LIKE 'modeB(%'`(안착안 메인으로 저장된 행). 자사 낙찰률은 추적만, KPI 아님
+- **모드 분기**: 군시설=A(WIN-zone 노림), 그 외=B(하한 안착). 단 메인 추천은 2026-12-01부터 전 기관 1위 사정률 분포 평균 겨냥(`recommendMain`=recommendBid1st, 사용자 결정 — 10/21~11/30은 안착안이었음, 경위 `.scratch/main-rec-revert/spec.md`). 자동 수집 예측 카드도 같은 날부터 메인을 같은 방식으로 **화면에서만 계산**한다(저장 안 함 — 저장 KPI는 여전히 b_pred 안착안 기준이라 화면 값과 다르다). 안착안은 b_pred 열·카드 근거 줄에 참고로 남고, 층화 키는 `bid1st_v2_src LIKE 'modeB(%'`(안착안 메인으로 저장된 행). 자사 낙찰률은 추적만, KPI 아님
 - **검증 게이트**: `/evaluate` 4대 강제 — G-단위/G-A안/G-bias/G-모드표시 (`.claude/commands/evaluate.md`)
 - **MAE 강등**: 보조 모니터링만, 1차 KPI 아님 (V2 retire 후 제거 검토)
 

@@ -6,18 +6,29 @@ import { roundExpectedPrice } from "./fmtAdj.js";
 import { modeBSigmaFloor } from "./floorRisk.js";
 
 // 행 하나의 추천값. 업로드 예측(file_upload)만 getFinal(=App의 getFinalRecommendation)에 넣는다.
-// 자동 예측(g2b_auto·g2b_manual)은 서버 보정이 이미 들어 있어 넣으면 보정이 2겹이 된다 — 저장된 안착안(b_pred_*, mode B)만 읽는다.
+// 자동 예측(g2b_auto·g2b_manual)은 서버 보정이 이미 들어 있어 getFinal에 넣으면 보정이 2겹이 된다 — getFinal 대신 recommendMain(1위 분포)으로 계산하거나 저장된 안착안(b_pred_*, mode B)을 읽는다.
 // matched 행도 계산한다(예측 기록에서 카드를 열 수 있어야 한다). 거르는 것은 호출자 몫.
 export function recOfPred(p, deps) {
   if (!p) return null;
-  let adj = null, bid = null, jongsim = false, estimated = false, floorSafe = null;
+  let adj = null, bid = null, jongsim = false, estimated = false, floorSafe = null, autoMain = false;
   if (p.source === "file_upload") {
     const r = deps.getFinal(p) || {};
     adj = r.adj ?? null; bid = r.bid1st || r.bid || null; jongsim = !!r.jongsim; floorSafe = r.floorSafe ?? null;
   } else if (p.b_pred_mode === "B" && p.b_pred_adj != null && p.b_pred_bid_amount != null) {
     // A값은 기초금액 API(m70)가 기초금액과 함께 채운다 → A값 있으면 실제 기초금액·A값 기준
     // shortcut: A값 미적용 공고(bidPrceCalclAYn=N)는 기초금액이 확정돼도 "추정"으로 남는다, dry-run 74건 중 0건이라 공고 ba 대조는 보류
-    adj = Number(p.b_pred_adj); bid = Number(p.b_pred_bid_amount); estimated = !(Number(p.av) > 0);
+    estimated = !(Number(p.av) > 0);
+    // 2026-12-01 사용자 결정: 자동 예측 카드도 메인은 1위 분포 평균 겨냥(업로드와 같은 recommendMain).
+    // 화면에서만 계산하고 저장하지 않는다 — 저장 안착안(b_pred_*)은 카드 근거 줄의 참고값·KPI 채점 대상 그대로.
+    // 1위 분포(distMap)와 이 행의 금액·하한율만 쓰고 opt_adj·서버 보정은 쓰지 않는다(보정 2겹 아님).
+    const ba = Number(p.ba), fr = Number(p.pred_floor_rate);
+    const distLoaded = deps.distMap && Object.keys(deps.distMap.at || {}).length > 0; // 로드 전에는 기본 분포(평균 0)로 계산돼 버린다
+    // 개찰 결과가 매칭된 행은 다시 계산하지 않는다 — 그때 화면 값은 안착안이었고, 오늘 분포에는 그 개찰 결과가 섞여 있다(판정이 뒤바뀜)
+    const m = deps.recommendMain && distLoaded && ba > 0 && fr > 0 && p.match_status !== "matched"
+      ? deps.recommendMain({ at: p.at, agName: p.canonical_ag || p.ag, ba, ep: Number(p.ep) || ba, av: Number(p.av) || 0, fr }, { distMap: deps.distMap, ownScore: deps.ownScore })
+      : null;
+    if (m?.auto?.adj != null && m.auto.bid) { adj = Number(m.auto.adj); bid = Number(m.auto.bid); floorSafe = m.auto.floorSafe ?? null; autoMain = true; }
+    else { adj = Number(p.b_pred_adj); bid = Number(p.b_pred_bid_amount); } // 계산할 수 없으면 저장 안착안
   }
   let passPct = null, distN = null, distGrain = null;
   if (!jongsim && bid && p.ba) {
@@ -27,9 +38,10 @@ export function recOfPred(p, deps) {
       passPct = deps.passProbPct(dist, deps.impliedAdjOfBid({ bid: Number(bid), ba: Number(p.ba), av: Number(p.av) || 0, effFr: deps.passEffFrOf(p, deps.ownScore) }));
     }
   }
-  // A(공략) = 메인 추천이 1위 분포 평균 겨냥인 업로드 행, B(안착) = 안착안 메인으로 저장된 행(src "modeB(…)")과 자동 예측.
+  // A(공략) = 메인 추천이 1위 분포 평균 겨냥인 행(업로드 행, 그리고 화면에서 계산한 자동 예측).
+  // B(안착) = 안착안 메인으로 저장된 업로드 행(src "modeB(…)")과, 계산하지 못해 저장 안착안을 보여 주는 자동 예측.
   // 발주유형·b_pred_mode로 정하지 않는다 — 2026-12-01 메인 추천을 1위 겨냥으로 되돌려 새 업로드 행은 전 기관 A다.
-  const mode = p.source === "file_upload" && !/^modeB\(/.test(p.bid1st_v2_src || "") ? "A" : "B";
+  const mode = (p.source === "file_upload" ? !/^modeB\(/.test(p.bid1st_v2_src || "") : autoMain) ? "A" : "B";
   return { adj, bid, passPct, jongsim, estimated, floorSafe, source: p.source, mode, distN, distGrain };
 }
 

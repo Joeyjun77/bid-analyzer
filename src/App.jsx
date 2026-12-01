@@ -869,9 +869,13 @@ export default function App(){
   const nC=recs.filter(r=>r.era==="new").length,oC=recs.filter(r=>r.era==="old").length;
   const predMap=useMemo(()=>{const m={};predictions.forEach(p=>{m[p.id]=p});return m},[predictions]);
   // P2 오늘의 공고용 추천 맵 — 예측 리스트 행(compList 렌더)과 같은 계산을 읽기 전용으로 모아 둔다.
-  // 업로드 예측만 getFinalRecommendation(출처 필터 유지 — 함수 격리 주석 참조). 자동 예측은 저장된 안착안(b_pred_*, Mode B)만 읽는다.
+  // 업로드 예측만 getFinalRecommendation(출처 필터 유지 — 함수 격리 주석 참조). 자동 예측은 2026-12-01부터 메인을 recommendMain(1위 분포 평균)으로 화면에서 계산하고, 계산할 수 없으면 저장된 안착안(b_pred_*, Mode B)을 읽는다.
   // 행 추천값 — 오늘의 공고 표와 투찰 카드가 같은 계산을 쓴다(bidCard.js recOfPred: 업로드 예측만 getFinalRecommendation, 출처 격리는 테스트로 고정).
-  const recOf=useCallback((p)=>recOfPred(p,{getFinal:getFinalRecommendation,adjHist,ownScore,passKeyOf,passEffFrOf,resolveAdjHistory,passProbPct,impliedAdjOfBid}),[getFinalRecommendation,adjHist,ownScore]);
+  // recommendMain은 행당 약 1ms(격자 탐색)라 자동 예측 수백 행을 매번 다시 돌리면 화면이 멈춘다 — 입력이 같으면 다시 쓰고, 1위 분포가 바뀌면 비운다.
+  const recMainCache=useRef({dist:null,map:new Map()});
+  const recommendMainCached=useCallback((bid,ctx)=>{const c=recMainCache.current;if(c.dist!==ctx.distMap){c.dist=ctx.distMap;c.map=new Map()}
+    const k=[bid.at,bid.agName,bid.ba,bid.ep,bid.av,bid.fr,ctx.ownScore].join("|");if(!c.map.has(k))c.map.set(k,recommendMain(bid,ctx));return c.map.get(k)},[]);
+  const recOf=useCallback((p)=>recOfPred(p,{getFinal:getFinalRecommendation,adjHist,ownScore,passKeyOf,passEffFrOf,resolveAdjHistory,passProbPct,impliedAdjOfBid,recommendMain:recommendMainCached,distMap:win1stDistMap}),[getFinalRecommendation,adjHist,ownScore,recommendMainCached,win1stDistMap]);
   // 투찰 카드 보조 공격안(한전 두 본부, 표시 전용) — 메인 추천과 같은 통과 확률 deps, 분포는 AG 칸
   const attackOf=useCallback((p,mainBid)=>attackOfPred(p,{recommendV2,distMap:win1stDistMap,adjHist,ownScore,passKeyOf,passEffFrOf,resolveAdjHistory,passProbPct,impliedAdjOfBid},mainBid),[win1stDistMap,adjHist,ownScore]);
   // G2B 양식·투찰 카드 1위 이력 전용 목록(자동 수집 행 합침). 예측 입력(adjHist·pcDistMap·refreshStats·recOf)은 recs 그대로 — 여기 넘기면 저장 예측값이 바뀐다.

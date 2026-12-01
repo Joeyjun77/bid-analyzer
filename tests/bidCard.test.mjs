@@ -43,6 +43,38 @@ eq(recOfPred({ ...up, at: "군시설", b_pred_mode: "A", bid1st_v2_src: "제1보
 eq(recOfPred({ ...autoA, at: "군시설" }, deps).mode, "B", "자동 예측 군시설 mode A도 공략 표시 안 함");
 eq(recOfPred({ ...autoA, at: "지자체" }, deps).mode, "B", "자동 예측 군시설 외 mode A도 공략 표시 안 함");
 eq(recOfPred({ ...autoA, at: "군시설" }, deps).adj, null, "자동 예측 mode A는 여전히 추천 비움");
+// 2026-12-01 자동 예측 카드도 메인은 1위 분포 평균 겨냥(업로드와 같은 recommendMain) — 화면 계산, 저장 안착안은 참고 줄로.
+// getFinal(opt_adj·표시 보정)은 여전히 거치지 않는다. 계산할 수 없으면 저장 안착안을 그대로 보여 준다.
+{
+  let mCalls = 0, mArg = null;
+  const loaded = { agBa: {}, ag: {}, atBa: {}, at: { 지자체: { mean: 0.02, std: 0.66, n: 2000 } } };
+  const mDeps = { ...deps, distMap: loaded, recommendMain: (b, ctx) => { mCalls++; mArg = { b, ctx }; return { auto: { adj: -0.05, bid: 890, winProb: 0.01, floorSafe: true }, distribution: { grain: "AT", src: "지자체(2000건)" } }; } };
+  const a2 = { ...auto, canonical_ag: "경기도 고양시", ag: "경기도 고양시 일산동구", ep: "909", av: "5", pred_floor_rate: "89.745" };
+  const before = calls;
+  const m1 = recOfPred(a2, mDeps);
+  eq(m1.adj, -0.05, "자동 예측 메인 = 1위 겨냥 계산값"); eq(m1.bid, 890, "자동 예측 투찰금 = 계산값"); eq(m1.mode, "A", "계산값을 쓴 자동 예측은 공략");
+  eq(calls, before, "자동 예측은 여전히 getFinal 미호출"); eq(mCalls, 1, "recommendMain 1회");
+  eq(mArg.b.agName, "경기도 고양시", "분포 조회는 정규화 발주처명"); eq(mArg.b.fr, 89.745, "저장 하한율 전달"); eq(mArg.b.av, 5, "A값 전달"); eq(mArg.b.ep, 909, "추정가격 전달");
+  eq(mArg.ctx.distMap, loaded, "1위 분포 전달"); eq(mArg.ctx.ownScore, 20, "자사 점수 전달");
+  eq(m1.passPct, 96.4, "통과 확률은 계산 투찰금 기준 같은 경로"); eq(m1.estimated, false, "A값 있으면 확정");
+  eq(recOfPred({ ...a2, source: "g2b_manual" }, mDeps).adj, -0.05, "수동 등록도 같은 계산");
+  // 폴백: 분포 로드 전·하한율 없음·계산 실패 → 저장 안착안, 안착 모드
+  const f1 = recOfPred(a2, { ...mDeps, distMap: { agBa: {}, ag: {}, atBa: {}, at: {} } });
+  eq(f1.adj, 1.1357, "분포 로드 전에는 저장 안착안"); eq(f1.mode, "B", "폴백은 안착");
+  eq(recOfPred({ ...a2, pred_floor_rate: null }, mDeps).adj, 1.1357, "하한율 없으면 저장 안착안");
+  eq(recOfPred(a2, { ...mDeps, recommendMain: () => null }).adj, 1.1357, "계산 실패면 저장 안착안");
+  eq(recOfPred(a2, { ...mDeps, recommendMain: () => ({ auto: { adj: null, bid: null } }) }).mode, "B", "빈 결과도 폴백");
+  // 개찰 결과가 매칭된 자동 예측은 다시 계산하지 않는다 — 개찰 당시 화면 값은 안착안이었고, 오늘 분포에는 자기 결과가 섞여 있다
+  const cm = mCalls, mt = recOfPred({ ...a2, match_status: "matched" }, mDeps);
+  eq(mt.adj, 1.1357, "매칭된 자동 예측은 저장 안착안"); eq(mt.mode, "B", "매칭된 자동 예측은 안착 표시"); eq(mCalls, cm, "매칭된 자동 예측은 recommendMain 미호출");
+  eq(recOfPred({ ...a2, ba: "0" }, mDeps).adj, 1.1357, "기초금액 0이면 저장 안착안");
+  eq(recOfPred(a2, { ...mDeps, distMap: undefined }).adj, 1.1357, "분포 없음이면 저장 안착안");
+  // 추천을 안 보여 주던 자동 예측(mode A·안착안 없음)은 그대로 비움 — 계산도 하지 않는다
+  const c0 = mCalls;
+  eq(recOfPred({ ...a2, b_pred_mode: "A" }, mDeps).adj, null, "자동 예측 mode A는 계속 비움");
+  eq(recOfPred({ ...a2, b_pred_adj: null }, mDeps).adj, null, "안착안 없는 자동 예측은 계속 비움");
+  eq(mCalls, c0, "비우는 행에서는 recommendMain 미호출");
+}
 eq(recOfPred({ ...up, at: "LH" }, deps).passPct, null, "분포 없으면 통과 확률 null");
 eq(recOfPred({ ...up, ba: null }, deps).passPct, null, "기초금액 없으면 통과 확률 null");
 const jong = recOfPred(up, { ...deps, getFinal: () => ({ adj: null, bid: null, jongsim: true }) });
