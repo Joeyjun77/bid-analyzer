@@ -2,7 +2,7 @@ import * as XLSX from "xlsx";
 import { CHO } from "./constants.js";
 import { WIN_OPT_GAP, RATE_TABLE, TYPE_OFF, ASSUMED_ADJ_TABLE, FAIL_RATES, WIN_PROB_MATRIX, SHRINKAGE_K, GLOBAL_MEAN, INVALID_KEYWORDS, tierOf, AT_AVG_PARTICIPANTS, PARTICIPANT_THRESHOLD_HIGH } from "./constants-tables.js";
 import { ceilToWon, ceilToThousand, roundExpectedPrice } from "./fmtAdj.js";
-import { calcEffectiveFloorRate } from "./effectiveFloor.js";
+import { calcEffectiveFloorRate, floorRateFromPrice } from "./effectiveFloor.js";
 import { modeBSigmaFloor } from "./floorRisk.js";
 // 도메인 상수 테이블은 constants-tables.js에 분리. 아래는 App.jsx 호환을 위한 re-export.
 export { WIN_OPT_GAP, RATE_TABLE, TYPE_OFF, ASSUMED_ADJ_TABLE, FAIL_RATES, WIN_PROB_MATRIX, SHRINKAGE_K, GLOBAL_MEAN, INVALID_KEYWORDS, tierOf, AT_AVG_PARTICIPANTS, PARTICIPANT_THRESHOLD_HIGH };
@@ -108,7 +108,8 @@ const _normRate=(v)=>(v!=null&&Math.abs(v)<50)?v+100:v;
 // dedup_key = md5(공고번호|개찰일|기초금액|낙찰가). 2026-05-30: 기존 공고명 기반에서 변경(공고명 미세변동 재임포트가 중복 생성하던 버그).
 // pn_no 없으면 공고명(pn) fallback. ※ 변경 시 DB 기존 dedup_key도 동일 공식으로 재계산 필요(안 그러면 재임포트가 전건 중복 삽입).
 //   SQL: md5(COALESCE(NULLIF(pn_no,''),pn)||'|'||COALESCE(to_char(od,'YYYY-MM-DD'),'')||'|'||COALESCE(ba::text,'')||'|'||COALESCE(bp::text,''))
-export function toRecord(r){const pn=clean(r[1]);if(!pn||pn.length<2)return null;const ag=clean(r[3]);const at=clsAg(ag);const ep=sn(r[4]);const ba=sn(r[5]);const av=pnv(r[6]);const od=pDt(clean(r[19]));const era=isNewEra(at,od)?"new":"old";const pnNo=clean(r[2]);const bp=sn(r[14]);const idPart=pnNo||pn;const dk=idPart+"|"+(od||"")+"|"+(ba!=null?ba:"")+"|"+(bp!=null?bp:"");if(dk.length<5)return null;return{dedup_key:md5(dk),pn,pn_no:pnNo,ag,at,ep:ep||null,ba:ba||null,av:av||0,raw_cost:clean(r[7]),xp:sn(r[8]),floor_price:sn(r[9]),ar1:_normRate(sn(r[10])),ar0:_normRate(sn(r[11])),co:clean(r[12]),co_no:clean(r[13]),bp,br1:_normRate(sn(r[15])),br0:_normRate(sn(r[16])),base_ratio:sn(r[17]),pc:Math.round(pnv(r[18]))||0,od:od||null,input_date:pDt(clean(r[20]))||null,cat:clean(r[21]),g2b:clean(r[22]),reg:clean(r[23]),era,has_a:av>0,fr:eraFR(at,ep,od)}}
+// fr: 파일의 낙찰하한가를 역산한 요율이 먼저, 역산이 안 되면 요율표(2026-12-01, m97 — 요율표만 쓰면 재업로드가 정정값을 다시 덮는다).
+export function toRecord(r){const pn=clean(r[1]);if(!pn||pn.length<2)return null;const ag=clean(r[3]);const at=clsAg(ag);const ep=sn(r[4]);const ba=sn(r[5]);const av=pnv(r[6]);const od=pDt(clean(r[19]));const era=isNewEra(at,od)?"new":"old";const pnNo=clean(r[2]);const bp=sn(r[14]);const idPart=pnNo||pn;const dk=idPart+"|"+(od||"")+"|"+(ba!=null?ba:"")+"|"+(bp!=null?bp:"");if(dk.length<5)return null;return{dedup_key:md5(dk),pn,pn_no:pnNo,ag,at,ep:ep||null,ba:ba||null,av:av||0,raw_cost:clean(r[7]),xp:sn(r[8]),floor_price:sn(r[9]),ar1:_normRate(sn(r[10])),ar0:_normRate(sn(r[11])),co:clean(r[12]),co_no:clean(r[13]),bp,br1:_normRate(sn(r[15])),br0:_normRate(sn(r[16])),base_ratio:sn(r[17]),pc:Math.round(pnv(r[18]))||0,od:od||null,input_date:pDt(clean(r[20]))||null,cat:clean(r[21]),g2b:clean(r[22]),reg:clean(r[23]),era,has_a:av>0,fr:floorRateFromPrice(sn(r[9]),sn(r[8]),av)??eraFR(at,ep,od)}}
 export function toRecords(rows){return rows.map(toRecord).filter(Boolean)}
 
 // 입찰서류함 파싱 (헤더 동적 매핑)
