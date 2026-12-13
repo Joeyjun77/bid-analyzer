@@ -1,4 +1,4 @@
-import { baSegment, rateBucket, intensityLevel, INTENSITY_STYLE, COUNT_THRESHOLDS, buildG2BFrequency, buildGlobalRateFreq, buildYearRateFreq, dedupExactRecords } from "../src/lib/g2bFrequency.js";
+import { baSegment, rateBucket, intensityLevel, INTENSITY_STYLE, COUNT_THRESHOLDS, buildG2BFrequency, buildGlobalRateFreq, buildYearRateFreq, dedupExactRecords, recentSummary } from "../src/lib/g2bFrequency.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${JSON.stringify(got)} expect ${JSON.stringify(exp)}`); bad++; } };
@@ -156,6 +156,25 @@ eq(fc.freqAr1.get('99.7100'), 1, 'cat 필터 후 ar1 99.7100');
   eq(out.some(r => r.id === 30), true, '다중차수(id30) 보존');
   eq(out.some(r => r.id === 40), true, 'pn_no 없는 행 보존');
   eq(dedupExactRecords([]).length, 0, '빈 배열 안전');
+}
+
+// recentSummary — 최근 n건만, 0.1 구간 상위·3자리 반복
+{
+  const rows = [
+    { id: 1, od: '2026-11-11', ar1: 99.7770, br1: 99.7776 },
+    { id: 2, od: '2026-06-25', ar1: 99.7605, br1: 99.7607 },
+    { id: 3, od: '2026-05-20', ar1: 99.7771, br1: 99.7780 },
+    { id: 4, od: '2026-04-07', ar1: 100.2720, br1: 100.2728 },
+    { id: 5, od: '2020-01-01', ar1: 99.7000, br1: 99.7001 },           // n=4 밖
+    { id: 6, od: '2026-12-01', ar1: 99.7000, br1: 99.7, is_excluded: true },
+    { id: 7, od: '2026-12-01', ar1: null, br1: 99.7 },
+  ];
+  const s = recentSummary(rows, 4);
+  eq(s.n, 4, 'recentSummary 최근 4건(제외·ar1 없음 빼고)');
+  eq(JSON.stringify(s.ranges), JSON.stringify([['99.7', 3]]), 'recentSummary 2건 이상 겹친 0.1 구간만');
+  eq(JSON.stringify(s.repAr1), JSON.stringify([['99.777', 2]]), 'recentSummary 발주처사정율 3자리 반복');
+  eq(s.repBr1.length, 0, 'recentSummary 1위사정율 반복 없음');
+  eq(recentSummary([]).n, 0, 'recentSummary 빈 배열 안전');
 }
 
 console.log(bad===0 ? 'OK g2bFrequency (모든 케이스 통과)' : `FAIL: ${bad}건`);

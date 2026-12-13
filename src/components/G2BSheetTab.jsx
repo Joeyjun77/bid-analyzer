@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { C, PAGE } from "../lib/constants.js";
-import { buildG2BFrequency, buildGlobalRateFreq, buildYearRateFreq, dedupExactRecords, intensityLevel, INTENSITY_STYLE, COUNT_THRESHOLDS, rateBucket, baSegment, topN } from "../lib/g2bFrequency.js";
+import { buildG2BFrequency, buildGlobalRateFreq, buildYearRateFreq, dedupExactRecords, recentSummary, intensityLevel, INTENSITY_STYLE, COUNT_THRESHOLDS, rateBucket, baSegment, topN } from "../lib/g2bFrequency.js";
 import ParticipantMatrixModal from "./ParticipantMatrixModal.jsx";
 import { sbFetchParticipantPnnos } from "../lib/supabase.js";
 
@@ -132,10 +132,10 @@ export default function G2BSheetTab({ recs, initialAgency }){
   const [colSort, setColSort] = useState(null); // 컬럼 헤더 클릭 값정렬 {key,dir}. 개찰일·빈도 정렬(sortChain) 모두 꺼졌을 때만 적용.
   const [detailRow, setDetailRow] = useState(null);
   const [showLegend, setShowLegend] = useState(false);
-  const [basis, setBasis] = useState("all"); // 빈도 기준: all·year·yearAg·agency (셀 강조 + 요약 topN 공통 적용)
+  const [basis, setBasis] = useState("agency"); // 빈도 기준: all·year·yearAg·agency (셀 강조 + 요약 topN 공통 적용). 기본=발주사별(사용자 엑셀 방식, 2026-12-03)
   const [rateModal, setRateModal] = useState(null); // 사정율 셀 클릭 드릴다운: { hl, bucket, value, year, rows, basis }
   const [rateModalShow, setRateModalShow] = useState(50); // 드릴다운 더보기 표시 건수
-  const [dispDecimals, setDispDecimals] = useState(4); // 사정율 표기/매칭 소수 자리수(4·3·2, 절삭) — 표기·횟수·강조·모달 공통 적용
+  const [dispDecimals, setDispDecimals] = useState(3); // 사정율 표기/매칭 소수 자리수(4·3·2, 절삭), 기본 3자리(사용자 엑셀 방식) — 표기·횟수·강조·모달 공통 적용
   const [partPnnoSet, setPartPnnoSet] = useState(null); // 참여데이터 보유 pn_no Set (null=로딩, 버튼 활성 판단)
   const [partModal, setPartModal] = useState(null); // 참여분포 모달 { ag, pnno }
 
@@ -196,6 +196,7 @@ export default function G2BSheetTab({ recs, initialAgency }){
     if (!agency) return null;
     return buildG2BFrequency(recsD, { agencyKey: agency, cat: cat || null, seg: seg || null, decimals: dispDecimals });
   }, [recsD, agency, cat, seg, dispDecimals]);
+  const recent = useMemo(() => recentSummary(freq ? freq.rows : []), [freq]);
 
   // 빈도 기준 소스 — recs 전체 1회 산출 (발주사·필터 무관). all=globalFreq, year=yearFreq(Map<년도,…>).
   const globalFreq = useMemo(() => buildGlobalRateFreq(recsD, dispDecimals), [recsD, dispDecimals]);
@@ -402,6 +403,15 @@ export default function G2BSheetTab({ recs, initialAgency }){
                 </span>
               </span>
             </div>
+            <div style={{ color: C.txm, marginBottom: 8, paddingBottom: 8, borderBottom: "1px solid " + C.bdr, lineHeight: 1.7 }}>
+              <b style={{ color: C.txt }}>최근 {recent.n}건</b> 발주처사정율이 겹친 구간:&nbsp;
+              {recent.ranges.length ? recent.ranges.map(([v, n]) => <b key={v} style={{ color: "#ff5c5c", marginRight: 10 }}>{v}대 {n}건</b>) : <span style={{ color: C.txd, marginRight: 10 }}>없음</span>}
+              · 셋째 자리까지 같은 값:&nbsp;
+              {recent.repAr1.map(([v, n]) => <span key={"a" + v} style={{ color: "#5dca96", marginRight: 8 }}>발주처 {v}({n})</span>)}
+              {recent.repBr1.map(([v, n]) => <span key={"b" + v} style={{ color: C.gold, marginRight: 8 }}>1위 {v}({n})</span>)}
+              {recent.repAr1.length + recent.repBr1.length === 0 && <span style={{ color: C.txd }}>없음</span>}
+              <span style={{ color: C.txd, fontSize: 11, marginLeft: 6 }}>— 지난 기록이며 다음 숫자 예측은 아닙니다</span>
+            </div>
             {(basis === "year" || basis === "yearAg") ? (
               <div>
                 <div style={{ color: C.txd, fontSize: 11, marginBottom: 6 }}>
@@ -546,7 +556,7 @@ export default function G2BSheetTab({ recs, initialAgency }){
               <button onClick={() => setShowLegend(false)} style={btnStyle}>닫기 ✕</button>
             </div>
             <div style={{ fontSize: 11, color: C.txm, marginBottom: 10, lineHeight: 1.6 }}>
-1위사정율·발주처사정율이 <b style={{ color: C.txt }}>소수점 {dispDecimals}자리까지 동일한</b> 낙찰의 횟수를 <b style={{ color: C.txt }}>{BASIS_OPTS.find(o => o.key === basis).short}</b> 기준으로 세어 8단계 표시합니다. 같은 사정율이 많이 나올수록 크고 밝은 파랑, 적을수록 작고 회색으로 수렴합니다. 셀 옆 (N)이 그 동일값 횟수입니다. 횟수 스케일이 기준마다 달라 임계값도 기준별로 다릅니다(현재 <b style={{ color: C.txt }}>{BASIS_OPTS.find(o => o.key === basis).label}</b> 기준). <span style={{ color: C.txd }}>빈도 기준은 요약 패널 우측 토글로 전환합니다.</span>
+1위사정율·발주처사정율이 <b style={{ color: C.txt }}>소수점 {dispDecimals}자리까지 동일한</b> 낙찰의 횟수를 <b style={{ color: C.txt }}>{BASIS_OPTS.find(o => o.key === basis).short}</b> 기준으로 세어 8단계 표시합니다. 같은 사정율이 많이 나올수록 크고 선명한 빨강, 적을수록 작고 회색으로 수렴합니다. 셀 옆 (N)이 그 동일값 횟수입니다. 횟수 스케일이 기준마다 달라 임계값도 기준별로 다릅니다(현재 <b style={{ color: C.txt }}>{BASIS_OPTS.find(o => o.key === basis).label}</b> 기준). <span style={{ color: C.txd }}>빈도 기준은 요약 패널 우측 토글로 전환합니다.</span>
             </div>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
               <thead>

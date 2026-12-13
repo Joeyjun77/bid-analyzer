@@ -38,15 +38,15 @@ export const COUNT_THRESHOLDS = {
   4: { all: [12, 9, 7, 5, 4, 3, 2],       year: [5, 4, 3, 2],              agency: [5, 4, 3, 2],            yearAg: [4, 3, 2] },
 };
 
-// 8단계 강조 스타일 (인덱스 0~7). 엑셀(G2B) 규칙 차용 — 빈도 높을수록 글씨 大 + 밝은 파랑.
+// 8단계 강조 스타일 (인덱스 0~7). 엑셀(G2B) 규칙 차용 — 빈도 높을수록 글씨 大 + 선명한 빨강(2026-12-03 사용자 요청: 엑셀처럼 빨갛게).
 // 엑셀은 셀 배경색으로 표현했으나 여기선 다크 테마라 글자색(color)으로 적용(배경 채움 미사용).
-// 상위(0~4)는 파랑 채도 변화 크게(엑셀 95B3D7→DCE6F2 계열 차용), 중간 이하(5~7)는 회색으로 수렴.
+// 상위(0~4)는 빨강 채도 변화, 중간 이하(5~7)는 회색으로 수렴.
 export const INTENSITY_STYLE = [
-  { fontWeight: 800, fontSize: 22, color: '#3d8bff' }, // 0 최빈 (가장 크고 선명한 파랑)
-  { fontWeight: 800, fontSize: 19, color: '#5fa0fa' }, // 1
-  { fontWeight: 700, fontSize: 17, color: '#84b8f2' }, // 2
-  { fontWeight: 700, fontSize: 15, color: '#aacef0' }, // 3
-  { fontWeight: 600, fontSize: 14, color: '#cfe0f3' }, // 4 (엑셀 DCE6F2) — 수렴 시작
+  { fontWeight: 800, fontSize: 22, color: '#ff3b3b' }, // 0 최빈 (가장 크고 선명한 빨강)
+  { fontWeight: 800, fontSize: 19, color: '#ff5c5c' }, // 1
+  { fontWeight: 700, fontSize: 17, color: '#ff7f7f' }, // 2
+  { fontWeight: 700, fontSize: 15, color: '#ffa2a2' }, // 3
+  { fontWeight: 600, fontSize: 14, color: '#ffc8c8' }, // 4 — 수렴 시작
   { fontWeight: 400, fontSize: 12, color: '#9298ac' }, // 5
   { fontWeight: 400, fontSize: 12, color: '#7c8194' }, // 6 (5·6·7 거의 동일)
   { fontWeight: 400, fontSize: 12, color: '#666680' }, // 7 희귀
@@ -163,4 +163,18 @@ export function dedupExactRecords(recs){
   }
   const keep = new Set([...best.values()]);
   return arr.filter(r => keep.has(r.id || 0));
+}
+
+// 최근 n건(개찰일 최신순) 요약 — 발주처사정율이 2건 이상 겹친 0.1 구간 상위 3개 + 3자리까지 같은 값(2회 이상).
+// 지난 기록 요약이며 예측 아님(직전 20건 최빈 구간 적중 4.5% ≈ 전체 최빈 구간 4.8%, 2026-12-03 실측).
+export function recentSummary(rows, n = 30){
+  const recent = (rows || []).filter(r => r.ar1 != null && r.is_excluded !== true)
+    .sort((a, b) => { const x = a.od || "", y = b.od || ""; return x < y ? 1 : x > y ? -1 : (b.id || 0) - (a.id || 0); })
+    .slice(0, n);
+  const repeats = (get, d) => {
+    const m = new Map();
+    for (const r of recent){ const k = rateBucket(get(r), d); if (k != null) m.set(k, (m.get(k) || 0) + 1); }
+    return topN(new Map([...m].filter(([, c]) => c >= 2)), 3);
+  };
+  return { n: recent.length, ranges: repeats(r => r.ar1, 1), repAr1: repeats(r => r.ar1, 3), repBr1: repeats(r => r.br1, 3) };
 }
