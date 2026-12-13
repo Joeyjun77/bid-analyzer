@@ -3,6 +3,7 @@ import { authedFetch } from "../auth.js";
 import { rec1stPossible, isNoopRematch } from "./rec1stPossible.js";
 import { buildNoticesQuery, NOTICE_REGIONS } from "./noticesQuery.js";
 import { loadKeywords } from "./eligibility.js";
+import { COMPANY, planLedgerSave } from "./myLedger.js";
 
 // 모든 Supabase REST 호출은 authedFetch 경유 — 401 시 refresh_token으로 자동 재시도.
 // 공통 헤더 스니펫: body 있는 요청에는 Content-Type만, apikey/Authorization은 authedFetch가 주입.
@@ -856,4 +857,29 @@ export async function sbFetchAgencyHistoryByName(canonicalAg,limit=30){
     const rows=await res.json();
     return Array.isArray(rows)?rows:[];
   }catch(e){return[]}
+}
+
+// ─── 자사 투찰 대장 (my_bid_ledger, m103) ────────────────────
+// 표시·엑셀 이어 쓰기 전용. bid_records·bid_predictions와 무관.
+async function ledgerPages(select,order){
+  const PAGE=1000;let all=[],offset=0;
+  while(true){
+    const res=await authedFetch("/rest/v1/my_bid_ledger?company=eq."+encodeURIComponent(COMPANY)+"&select="+select+"&order="+order+"&offset="+offset+"&limit="+PAGE);
+    if(!res.ok)throw new Error("대장 조회 실패: "+res.status); // 일부만 읽고 번호를 매기면 번호가 겹친다 — 부분 결과를 돌려주지 않는다
+    const rows=await res.json();
+    all=all.concat(rows);
+    if(rows.length<PAGE)return all;
+    offset+=PAGE;
+  }
+}
+export async function sbFetchLedger(){return ledgerPages("*","od_date.desc.nullslast,pn_no")}
+export async function sbSaveLedger(rows){
+  const plan=planLedgerSave(rows,await ledgerPages("pn_no,seq_no,source","pn_no"));
+  const now=new Date().toISOString(),BATCH=500;
+  for(let i=0;i<plan.toSave.length;i+=BATCH){
+    const body=sanitizeJson(JSON.stringify(plan.toSave.slice(i,i+BATCH).map(r=>({...r,company:COMPANY,updated_at:now}))));
+    const res=await authedFetch("/rest/v1/my_bid_ledger?on_conflict=company,pn_no",{method:"POST",headers:{...JSON_H,"Prefer":"resolution=merge-duplicates,return=minimal"},body});
+    if(!res.ok)throw new Error("대장 저장 실패: "+res.status);
+  }
+  return{added:plan.added,updated:plan.updated,dupes:plan.dupes,skippedSeed:plan.skippedSeed};
 }

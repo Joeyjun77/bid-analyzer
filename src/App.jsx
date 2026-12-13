@@ -19,6 +19,9 @@ import PerformanceTab from "./components/PerformanceTab.jsx";
 import AdminTab from "./components/AdminTab.jsx";
 import AgencyPredictorTab from "./components/AgencyPredictorTab.jsx";
 import G2BSheetTab from "./components/G2BSheetTab.jsx";
+import MyLedgerView from "./components/MyLedgerView.jsx";
+import { ledgerFileKind, parseLedgerRows } from "./lib/myLedger.js";
+import { sbFetchLedger, sbSaveLedger } from "./lib/supabase.js";
 import OwnScoreInput from "./components/OwnScoreInput.jsx";
 import { calcEffectiveFloorRate, parseOwnScore } from "./lib/effectiveFloor.js";
 import { clean, tc, pDt, mSch, md5, parseFile, toRecord, toRecords, parseBidDoc, calcStats, predictV5, calcDataStatus, isSucviewFile, parseSucview, pnv, sn, eraFR, isNewEra, isLhJongsim, sanitizeJson, recommendAssumedAdj, calcRoiV2, WIN_OPT_GAP, calcWin1stBid, calcBenchmarkAdj, getBiasArrow, normalizeAgencyName, recommendMain, recommendV2, baSegOf, predConfidence, predConfidenceV2 } from "./lib/utils.js";
@@ -403,6 +406,9 @@ export default function App(){
   useEffect(()=>{if((tab==="performance"||cardPredId!=null)&&!winMon)sbFetchWinMonitor().then(setWinMon)},[tab,cardPredId,winMon]);
   const winProbMap=useMemo(()=>winMon?buildWinProbMap(winMon.agencies):null,[winMon]);
   const[g2bAgency,setG2bAgency]=useState(""); // 카드 → G2B 양식 이동 시 선택할 발주처
+  const[g2bView,setG2bView]=useState("all"); // G2B 양식 탭 보기: all=전체 낙찰 자료 | ledger=자사 투찰 대장
+  const[ledger,setLedger]=useState(null); // 자사 투찰 대장 행 — null이면 보기를 열 때 읽는다
+  const[ledgerErr,setLedgerErr]=useState(null);
   // ★ v7-ops-4B: 모델 검증 탭 데이터
   const[qualityDaily,setQualityDaily]=useState([]);
   const[weeklyQuality,setWeeklyQuality]=useState([]);
@@ -667,6 +673,8 @@ export default function App(){
 
   // 예측 탭 진입 시 자동 새로고침
   useEffect(()=>{if(tab==="predict"&&!dbLoading){refreshPredictions()}},[tab,dbLoading]);
+  // 자사 투찰 대장: 보기를 열 때 한 번 읽는다. 올리기·채우기 뒤에는 ledger를 null로 돌려 다시 읽게 한다
+  useEffect(()=>{if(tab!=="g2b_sheet"||g2bView!=="ledger"||ledger!==null||ledgerErr)return;let off=false;sbFetchLedger().then(r=>{if(!off)setLedger(r)}).catch(e=>{if(!off)setLedgerErr(e.message)});return()=>{off=true}},[tab,g2bView,ledger,ledgerErr]);
 
   // ★ v7-ops-4B: 모델 검증 탭 진입 시 1회 로드
   useEffect(()=>{
@@ -685,7 +693,7 @@ export default function App(){
   },[tab]);
 
 
-  // 파일 업로드 (3종 자동 판별: SUCVIEW / 입찰서류함 / 낙찰정보리스트)
+  // 파일 업로드 (4종 자동 판별: SUCVIEW / 자사 투찰 대장 / 입찰서류함 / 낙찰정보리스트)
   const loadFiles=useCallback(async(fileList)=>{
     if(syncingRef.current){setMsg({type:"err",text:"최신 데이터 동기화 중입니다 — 잠시 후 다시 올려 주세요"});return}
     const files=Array.from(fileList).filter(Boolean);if(!files.length)return;setBusy(true);setMsg({type:"",text:""});setUploadLog([]);const logs=[];
@@ -709,7 +717,14 @@ export default function App(){
           }
           logs.push({name:file.name,type:detailOk?"ok":"err",text:`[상세] ${detail.ag} | 예가15개 + 참여${detail.participant_count}건${detailOk?"":" — 상세(bid_details) 저장 실패"}`});
           setUploadLog([...logs]);continue}
-        // 2) 입찰서류함 (기초금액/추정가격 컬럼이 있는 경우) → 예측으로 처리
+        // 2) 자사 투찰 대장 — 아래 판별식으로는 입찰서류함·낙찰정보리스트로 잘못 읽히므로 먼저 거른다
+        const ledgerKind=ledgerFileKind(raw);
+        if(ledgerKind==="seed"){logs.push({name:file.name,type:"err",ledger:true,text:"이 파일은 G2B 양식 탭의 '자사 투찰 대장 › 기준 파일에서 채우기'로 올려 주세요"});setUploadLog([...logs]);continue}
+        if(ledgerKind==="myres"){
+          const lr=await sbSaveLedger(parseLedgerRows(raw,"myres"));setLedger(null);
+          logs.push({name:file.name,type:"ok",ledger:true,text:`[대장] 새 ${lr.added}건 · 갱신 ${lr.updated}건`+(lr.dupes?` · 중복 ${lr.dupes}건 제외`:"")});
+          setUploadLog([...logs]);continue}
+        // 3) 입찰서류함 (기초금액/추정가격 컬럼이 있는 경우) → 예측으로 처리
         const hdr0=(raw[0]||[]).map(v=>String(v).trim());const hdr1=(raw[1]||[]).map(v=>String(v).trim());
         const allHdr=[...hdr0,...hdr1].join("|");
         const isBidDoc=allHdr.includes("기초금액")&&allHdr.includes("공고명")&&(allHdr.includes("추정가격")||allHdr.includes("A값"));
@@ -727,7 +742,7 @@ export default function App(){
           accPredResults=accPredResults.concat(results.filter(r=>!protectedKeys.has(r.dedup_key)));setPredResults([...accPredResults]); // ★ 누적 표시
           logs.push({name:file.name,type:"ok",text:`[예측] ${results.length-protectedKeys.size}건 예측 완료`+(protectedKeys.size?` · 이미 매칭된 ${protectedKeys.size}건은 보호되어 갱신하지 않음`:"")});
           setUploadLog([...logs]);continue}
-        // 3) 낙찰정보리스트
+        // 4) 낙찰정보리스트
         if(!hdr0.some(v=>v.includes("공고명")))throw new Error("지원하지 않는 파일 형식");
         const nr=toRecords(raw.slice(1));await sbUpsert(nr);
         const nc=nr.filter(r=>r.era==="new").length,oc=nr.filter(r=>r.era==="old").length;
@@ -739,6 +754,8 @@ export default function App(){
         const catWarn=nonTgtRatio>=50?` ⚠ 비대상 공종 ${nonTgtRatio}% (전기/통신/소방 외, 분석 제외됨)`:catEmpty>=nr.length*0.3?` ⚠ 공종 미기재 ${catEmpty}건`:"";
         logs.push({name:file.name,type:catWarn?"warn":"ok",text:`[${format}] ${nr.length}건 | 신${nc}·구${oc}${catWarn}`});setUploadLog([...logs])
       }catch(e){logs.push({name:file.name,type:"err",text:e.message});setUploadLog([...logs])}}
+    // 대장 파일만 올렸으면 낙찰 기록·예측은 바뀐 것이 없다 — 전체 재로드·예측 재매칭을 돌리지 않는다
+    if(logs.length&&logs.every(l=>l.ledger)){setBusy(false);return}
     try{const[rows,preds,dets]=await Promise.all([sbFetchAllCached(),sbFetchPredictions(),sbFetchDetails()]);
       setRecs(rows);refreshStats(rows);setDataStatus(calcDataStatus(rows));setBidDetails(dets||[]);
       const matched=await sbMatchPredictions(preds,rows);
@@ -772,6 +789,7 @@ export default function App(){
       try{const{rows}=await parseFile(file);
         // ★ 가드: SUCVIEW 상세·낙찰정보리스트를 예측탭에 잘못 업로드 차단 (입찰서류함만 허용)
         if(isSucviewFile(rows)){logs.push({name:file.name,ok:false,msg:"SUCVIEW 상세 파일은 데이터탭에 업로드해주세요"});failCount++;continue}
+        if(ledgerFileKind(rows)){logs.push({name:file.name,ok:false,msg:"나의투찰성향·년도별 자료는 입찰서류함이 아닙니다 — 데이터 탭에 올려 주세요"});failCount++;continue}
         const hdr0=(rows[0]||[]).map(v=>String(v).trim());
         const hdr1=(rows[1]||[]).map(v=>String(v).trim());
         const allHdr=[...hdr0,...hdr1].join("|");
@@ -1467,7 +1485,7 @@ export default function App(){
     </div>}
 
     {/* ═══ 나라장터 공고 탭 ═══ */}
-    {cardPred&&<BidCard pred={cardPred} rec={cardRec} attack={cardRec?.mode==="B"?attackOf(cardPred,cardRec?.bid):null} goyang={cardGoyang} recs={g2bRecs} pcDistMap={pcDistMap} winProbMap={winProbMap} ownScore={ownScore} accuracyMap={accuracyMap} onClose={()=>setCardPredId(null)} onOpenG2B={(ag)=>{setG2bAgency(ag);setCardPredId(null);setTab("g2b_sheet")}}/>}
+    {cardPred&&<BidCard pred={cardPred} rec={cardRec} attack={cardRec?.mode==="B"?attackOf(cardPred,cardRec?.bid):null} goyang={cardGoyang} recs={g2bRecs} pcDistMap={pcDistMap} winProbMap={winProbMap} ownScore={ownScore} accuracyMap={accuracyMap} onClose={()=>setCardPredId(null)} onOpenG2B={(ag)=>{setG2bAgency(ag);setG2bView("all");setCardPredId(null);setTab("g2b_sheet")}}/>}
     {tab==="performance"&&<PerformanceTab recs={recs} bidDetails={bidDetails} winMon={winMon}/>}
     {tab==="notices"&&<NoticesTab
       notices={notices}
@@ -1858,7 +1876,9 @@ export default function App(){
     {tab==="goyang"&&<GoyangTab/>}
 
     {/* ═══ G2B 양식 탭 ═══ */}
-    {tab==="g2b_sheet"&&<G2BSheetTab key={g2bAgency} recs={g2bRecs} initialAgency={g2bAgency}/>}
+    {tab==="g2b_sheet"&&<div style={{display:"flex",gap:6,marginBottom:10}}>{[["all","전체 낙찰 자료"],["ledger","자사 투찰 대장"]].map(([k,l])=><button key={k} onClick={()=>setG2bView(k)} style={{padding:"5px 14px",fontSize:12,fontWeight:g2bView===k?600:400,background:g2bView===k?C.gold:C.bg3,color:g2bView===k?C.bg:C.txm,border:"1px solid "+C.bdr,borderRadius:6,cursor:"pointer"}}>{l}</button>)}</div>}
+    {tab==="g2b_sheet"&&g2bView==="all"&&<G2BSheetTab key={g2bAgency} recs={g2bRecs} initialAgency={g2bAgency}/>}
+    {tab==="g2b_sheet"&&g2bView==="ledger"&&<MyLedgerView rows={ledger} error={ledgerErr} onReload={()=>{setLedgerErr(null);setLedger(null)}}/>}
 
     {/* ═══ AI 상담 탭 ═══ */}
     {tab==="chat"&&(()=>{

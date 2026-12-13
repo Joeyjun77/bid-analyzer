@@ -1,0 +1,310 @@
+// 자사 투찰 대장 → 사용자의 "년도별_나라장터자료" 엑셀에 새 행 이어 쓰기 (스펙 .scratch/my-bid-ledger/spec.md §6.4)
+// 엑셀을 통째로 다시 쓰지 않는다. xlsx(zip) 안의 두 시트 XML에 새 행만 끼워 넣고, 다른 항목은 압축된 바이트째 그대로 옮긴다.
+// 원본 바이트는 건드리지 않고 새 바이트를 돌려준다(저장 이름은 부르는 쪽이 새로 짓는다).
+
+import { SEED_HEADER, isG2bNotice, firstNum, firstPlaceRate } from "./myLedger.js";
+
+const MAIN = "기초자료";
+const SHEETS = [MAIN, "발주처사정율정리"];
+const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
+const NOT_XLSX = "엑셀(xlsx) 파일이 아니거나 암호가 걸려 있습니다";
+const UNSUPPORTED = "이 파일의 압축 형식은 이어 쓰기를 지원하지 않습니다 — 엑셀에서 '다른 이름으로 저장'한 파일로 다시 해 주세요";
+
+// 사정율 칸 글자 크기 = 그 시트에서 같은 0.001 구간에 든 건수 (사용자 파일에서 역산한 규칙, 스펙 §3.3)
+const SIZES = [8, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48];
+export const fontSizeFor = n => (n >= 17 ? 50 : SIZES[Math.max(n, 1) - 1]);
+export const rateBucket3 = v => Math.floor(v * 1000 + 1e-7); // 버림. 1e-7은 100.472가 100471.999…로 떨어지는 것을 막는다
+
+const dec = new TextDecoder(), enc = new TextEncoder();
+const ENT = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+const unesc = s => s.replace(/&(?:(lt|gt|quot|apos|amp)|#(\d+)|#x([0-9a-fA-F]+));/g, (m, n, d, h) => (n ? ENT[n] : String.fromCodePoint(d ? +d : parseInt(h, 16))));
+// XML에 넣을 수 없는 제어 문자는 뺀다(하나라도 있으면 엑셀이 파일 손상으로 본다)
+const esc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const attr = (tag, name) => (tag.match(new RegExp(`\\b${name}="([^"]*)"`)) || [])[1];
+const squash = s => String(s ?? "").replace(/\s+/g, "");
+const withS = (attrs, s) => (/\bs="\d+"/.test(attrs) ? attrs.replace(/\bs="\d+"/, `s="${s}"`) : ` s="${s}"` + attrs);
+
+// 서식 표: "같은 서식인데 글자 크기만 다른 것"을 찾고, 없으면 끝에 더한다
+function openStyles(xml) {
+  const fm = xml.match(/<fonts\b([^>]*)>([\s\S]*?)<\/fonts>/), xm = xml.match(/<cellXfs\b([^>]*)>([\s\S]*?)<\/cellXfs>/);
+  if (!fm || !xm) throw new Error("서식 표(styles.xml)를 읽지 못했습니다");
+  const fonts = fm[2].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
+  const xfs = xm[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
+  const n0 = [fonts.length, xfs.length], cache = new Map();
+  const resize = (font, pt) => {
+    const sz = `<sz val="${pt}"/>`;
+    if (/<sz\b/.test(font)) return font.replace(/<sz\b[^>]*\/>/, sz);
+    return /^<font\b[^>]*\/>$/.test(font) ? `<font>${sz}</font>` : font.replace(/^<font\b[^>]*>/, m => m + sz);
+  };
+  return {
+    withSize(base, pt) {
+      const key = base + ":" + pt;
+      if (cache.has(key)) return cache.get(key);
+      const xf = xfs[base];
+      if (!xf) throw new Error("서식 번호 " + base + "가 서식 표에 없습니다");
+      const font = fonts[+(attr(xf, "fontId") ?? 0)] ?? "<font/>";
+      let res = base;
+      if (+(attr(font.match(/<sz\b[^>]*>/)?.[0] ?? "", "val") ?? NaN) !== pt) {
+        const want = resize(font, pt);
+        let fi = fonts.indexOf(want);
+        if (fi < 0) fi = fonts.push(want) - 1;
+        const wantXf = /\bfontId="/.test(xf) ? xf.replace(/\bfontId="\d+"/, `fontId="${fi}"`) : xf.replace(/^<xf\b/, `<xf fontId="${fi}"`);
+        res = xfs.indexOf(wantXf);
+        if (res < 0) res = xfs.push(wantXf) - 1;
+      }
+      cache.set(key, res);
+      return res;
+    },
+    // 바뀐 것이 없으면 null
+    save() {
+      if (fonts.length === n0[0] && xfs.length === n0[1]) return null;
+      const count = (attrs, n) => (/\bcount="\d+"/.test(attrs) ? attrs.replace(/\bcount="\d+"/, `count="${n}"`) : attrs);
+      return xml.replace(fm[0], () => `<fonts${count(fm[1], fonts.length)}>${fonts.join("")}</fonts>`)
+        .replace(xm[0], () => `<cellXfs${count(xm[1], xfs.length)}>${xfs.join("")}</cellXfs>`);
+    },
+  };
+}
+
+// 위치(start·end)는 넘겨받은 글자(sheetData 안쪽) 기준
+function scanRows(body) {
+  const rows = [], re = /<row r="(\d+)"[^>]*\/>|<row r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g;
+  let m;
+  while ((m = re.exec(body))) rows.push({ r: +(m[1] || m[2]), start: m.index, end: m.index + m[0].length, open: m[0].slice(0, m[0].indexOf(">") + 1), inner: m[3] || "", xml: m[0] });
+  return rows;
+}
+// 칸 위치 = 행 시작 + 행 여는 태그 길이 + 행 안 위치 (여는 태그 길이를 빼먹으면 옆 칸을 망가뜨린다)
+function cellsOf(row, want) {
+  const out = {}, re = /<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  let c;
+  while ((c = re.exec(row.inner))) {
+    if (want && !want.has(c[1])) continue;
+    const t = attr(c[2], "t"), s = attr(c[2], "s"), inner = c[3] || "";
+    const raw = t === "inlineStr" ? [...inner.matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(x => x[1]).join("") : (inner.match(/<v>([^<]*)<\/v>/) || [])[1];
+    out[c[1]] = { at: row.start + row.open.length + c.index, head: `<c r="${c[1]}${row.r}"`, attrs: c[2], s: s == null ? null : +s, t, raw };
+  }
+  return out;
+}
+const textOf = (c, sst) => (!c || c.raw == null ? null : c.t === "s" ? sst[+c.raw] ?? null : unesc(c.raw));
+const numOf = c => (c && c.raw != null && c.raw !== "" && (c.t == null || c.t === "n") && Number.isFinite(+c.raw) ? +c.raw : null);
+const WANT = new Set(["A", "B", "K", "L"]);
+
+// 돌려주는 값: { skipped } | { info, pns, notReady, notComputable, xml(바뀐 것이 없으면 null) }
+function appendToSheet(name, xml, sst, styles, ledgerRows) {
+  const sd0 = xml.indexOf("<sheetData>"), sd1 = xml.indexOf("</sheetData>");
+  if (sd0 < 0 || sd1 < 0) return { skipped: "자료 행이 없습니다" };
+  const head = xml.slice(0, sd0 + 11), body = xml.slice(sd0 + 11, sd1), tail = xml.slice(sd1);
+  const rows = scanRows(body);
+  if (rows.length !== (body.match(/<row[ >/]/g) || []).length) return { skipped: "행을 읽지 못했습니다" };
+
+  const hdr = cellsOf(rows.find(x => x.r === 1) || { inner: "", start: 0, open: "", r: 1 });
+  for (let i = 0; i < SEED_HEADER.length; i++) {
+    const got = squash(textOf(hdr[COLS[i]], sst));
+    if (got !== squash(SEED_HEADER[i])) return { skipped: `머리글이 다릅니다(${i + 1}번째 열 '${got}')` };
+  }
+
+  // 자료 행 = 공고번호가 있고 발주처사정율(L)이 숫자인 행
+  const data = [], have = new Set(); // have = 이미 있는 공고(발주처사정율이 비어 있어도 다시 넣지 않는다)
+  for (const row of rows) {
+    if (row.r === 1) continue;
+    const cs = cellsOf(row, WANT), pn = (textOf(cs.B, sst) || "").trim(), l = numOf(cs.L);
+    if (pn) have.add(pn);
+    if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l });
+  }
+  const tmpl = data.reduce((a, b) => (b.seq != null && (!a || b.seq > a.seq) ? b : a), null); // 번호가 가장 큰 행 = 가장 최근에 넣은 행
+  if (!tmpl) return { skipped: "번호와 발주처사정율이 있는 자료 행이 없습니다" };
+  // 값이 하나라도 있는 가장 아래 행. 자료 행이 아니어도(메모 등) 덮어쓰지 않는다
+  const last = rows.reduce((a, b) => (/<(v|is)[\s>]/.test(b.inner) && b.r > a.r ? b : a), tmpl.row);
+
+  const cand = ledgerRows.filter(r => isG2bNotice(r.pn_no) && !have.has(r.pn_no.trim()));
+  const fresh = [], notComputable = [];
+  let notReady = 0;
+  for (const r of cand) {
+    if (!(r.xp > 0) || !(r.bp > 0)) { notReady++; continue; } // 결과가 아직 없다(빈 값·0) — 다음 번에 넣는다
+    const k = firstPlaceRate(r), l = firstNum(r.ar1_text);
+    if (k == null || l == null) notComputable.push(r.pn_no); else fresh.push({ r, k, l });
+  }
+  fresh.sort((a, b) => (a.r.od || "").localeCompare(b.r.od || "") || a.r.pn_no.localeCompare(b.r.pn_no));
+  const info = { name, added: fresh.length, bumped: 0, firstRow: null, lastRow: null, skipped: null };
+  if (!fresh.length) return { info, pns: [], notReady, notComputable, xml: null };
+
+  const first = last.r + 1, lastNew = last.r + fresh.length;
+  const overlap = rows.filter(x => x.r >= first && x.r <= lastNew); // 그 자리에 있던 빈 서식 행 — 걷어 내고 넣는다
+  const merged = [...tail.matchAll(/<mergeCell ref="[A-Z]+(\d+)(?::[A-Z]+(\d+))?"/g)].some(m => +m[1] <= lastNew && +(m[2] || m[1]) >= first);
+  if (merged || overlap.some(x => x.inner.includes("<f"))) throw new Error(`'${name}' 시트: 새 행을 넣을 자리(${first}~${lastNew}행)에 수식 또는 병합 칸이 있습니다`);
+
+  // 구간 건수 = 기존 자료 행 + 새 행
+  const cnt = { K: new Map(), L: new Map() }, touched = { K: new Set(), L: new Set() };
+  const inc = (col, v) => { const b = rateBucket3(v); cnt[col].set(b, (cnt[col].get(b) || 0) + 1); return b; };
+  for (const d of data) { if (d.k != null) inc("K", d.k); inc("L", d.l); }
+  for (const f of fresh) { touched.K.add(inc("K", f.k)); touched.L.add(inc("L", f.l)); }
+  const sizeOf = (col, v) => fontSizeFor(cnt[col].get(rateBucket3(v)));
+
+  // 새 행이 들어간 구간은 기존 칸도 새 건수의 크기로(사용자 결정 2026-12-13). 그 밖의 구간은 건드리지 않는다
+  const edits = [];
+  for (const d of data) for (const col of ["K", "L"]) {
+    const v = col === "K" ? d.k : d.l, c = d.cs[col];
+    if (v == null || !touched[col].has(rateBucket3(v))) continue;
+    const ns = styles.withSize(c.s ?? 0, sizeOf(col, v));
+    if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
+  }
+
+  // 새 행: 본보기 행의 행 속성과 칸 서식을 그대로 쓴다
+  const tS = cellsOf(tmpl.row);
+  const sAttr = (col, s = tS[col]?.s) => (s == null ? "" : ` s="${s}"`);
+  const num = (col, n, v) => (v == null ? `<c r="${col}${n}"${sAttr(col)}/>` : `<c r="${col}${n}"${sAttr(col)}><v>${v}</v></c>`);
+  const str = (col, n, v) => {
+    if (v == null || v === "") return `<c r="${col}${n}"${sAttr(col)}/>`;
+    const t = esc(v);
+    return `<c r="${col}${n}"${sAttr(col)} t="inlineStr"><is><t${t !== t.trim() ? ' xml:space="preserve"' : ""}>${t}</t></is></c>`;
+  };
+  const rowOpen = tmpl.row.open.replace(/ (hidden|collapsed)="[^"]*"/g, ""); // 본보기 행이 필터로 숨겨져 있어도 새 행은 보이게
+  let seq = tmpl.seq, n = last.r;
+  const rowsXml = fresh.map(({ r, k, l }) => {
+    n++; seq++;
+    const p = (r.ar1_text || "").indexOf("(");
+    return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
+      num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn), str("D", n, r.ag), str("E", n, r.cat), str("F", n, r.od),
+      num("G", n, r.ba), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
+      `<c r="K${n}"${sAttr("K", styles.withSize(tS.K?.s ?? 0, sizeOf("K", k)))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
+      `<c r="L${n}"${sAttr("L", styles.withSize(tS.L?.s ?? 0, sizeOf("L", l)))}><v>${l}</v></c>`,
+      str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
+      str("N", n, r.own_adj_text), str("O", n, r.dev_text), str("P", n, r.fr_text), str("Q", n, r.own_ratio_text),
+      num("R", n, r.own_bid), num("S", n, r.bp), num("T", n, r.bp_diff), num("U", n, r.floor_price), num("V", n, r.floor_diff), num("W", n, r.own_rank),
+      str("X", n, r.co), str("Y", n, r.co_no),
+    ].join("") + "</row>";
+  });
+  edits.push({ at: last.end, len: (overlap.length ? overlap[overlap.length - 1].end : last.end) - last.end, text: rowsXml.join("") });
+  edits.sort((a, b) => a.at - b.at);
+  const parts = []; // 편집마다 글자 전체를 다시 잇지 않게, 조각을 모아 한 번에 잇는다
+  let pos = 0;
+  for (const e of edits) { parts.push(body.slice(pos, e.at), e.text); pos = e.at + e.len; }
+  parts.push(body.slice(pos));
+  const nb = parts.join("");
+  const nh = head.replace(/<dimension ref="([A-Z]+\d+:[A-Z]+)(\d+)"\/>/, (s, a, b) => (+b >= lastNew ? s : `<dimension ref="${a}${lastNew}"/>`));
+
+  // 자체 점검: 걷어 낸 자리 밖의 행은 K·L 서식 번호 말고 글자 하나 달라지면 안 된다
+  const fail = why => { throw new Error(`자체 점검 실패('${name}' 시트): ${why} — 파일을 만들지 않았습니다`); };
+  const after = new Map(scanRows(nb).map(x => [x.r, x]));
+  const gone = new Set(overlap.map(x => x.r));
+  const loose = s => s.replace(/(<c r="[KL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
+  if (after.size !== rows.length - overlap.length + fresh.length) fail("행 수가 맞지 않습니다");
+  for (const x of rows) if (!gone.has(x.r) && loose(after.get(x.r)?.xml ?? "") !== loose(x.xml)) fail(x.r + "행이 달라졌습니다");
+  fresh.forEach((f, i) => { if (textOf(cellsOf(after.get(first + i) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail((first + i) + "행에 새 행이 없습니다"); });
+
+  info.firstRow = first; info.lastRow = lastNew;
+  return { info, pns: fresh.map(f => f.r.pn_no), notReady, notComputable, xml: nh + nb + tail };
+}
+
+// ── zip: 바뀐 항목만 다시 압축하고 나머지는 압축된 바이트를 그대로 옮긴다.
+// 통째로 풀었다 다시 묶으면(SheetJS CFB) 13MB 파일이 39MB·30초가 되고, 손대지 않은 시트의 바이트도 달라진다.
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const put16 = (b, o, v) => { b[o] = v & 255; b[o + 1] = (v >>> 8) & 255; };
+const put32 = (b, o, v) => { put16(b, o, v & 0xffff); put16(b, o + 2, v >>> 16); };
+const CRC_T = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+function readZip(b) {
+  let e = b.length - 22;
+  const lo = Math.max(0, b.length - 65557); // 끝 기록 뒤에 주석이 붙을 수 있다
+  while (e >= lo && u32(b, e) !== 0x06054b50) e--;
+  if (e < lo) throw new Error(NOT_XLSX);
+  const count = u16(b, e + 10), cdOff = u32(b, e + 16);
+  if (count === 0xffff || cdOff === 0xffffffff) throw new Error(UNSUPPORTED); // zip64
+  const entries = [];
+  for (let i = 0, p = cdOff; i < count; i++) {
+    if (u32(b, p) !== 0x02014b50) throw new Error(NOT_XLSX);
+    const nameLen = u16(b, p + 28), len = 46 + nameLen + u16(b, p + 30) + u16(b, p + 32);
+    entries.push({ name: dec.decode(b.subarray(p + 46, p + 46 + nameLen)), flags: u16(b, p + 8), method: u16(b, p + 10), csize: u32(b, p + 20), off: u32(b, p + 42), cd: b.subarray(p, p + len) });
+    p += len;
+  }
+  return { entries, cdOff, eocd: b.subarray(e) };
+}
+async function unzipText(b, en) {
+  if (en.flags & 1) throw new Error(NOT_XLSX); // 암호
+  const start = en.off + 30 + u16(b, en.off + 26) + u16(b, en.off + 28), raw = b.subarray(start, start + en.csize);
+  if (en.method === 0) return dec.decode(raw);
+  if (en.method !== 8) throw new Error(UNSUPPORTED);
+  return dec.decode(await pipe(raw, new DecompressionStream("deflate-raw")));
+}
+// changed: Map<항목 이름, 새 글자>
+async function writeZip(b, zip, changed) {
+  const order = [...zip.entries].sort((x, y) => x.off - y.off);
+  const out = [], newOff = new Map(), patch = new Map();
+  let pos = 0;
+  for (let i = 0; i < order.length; i++) {
+    const en = order[i];
+    newOff.set(en, pos);
+    if (!changed.has(en.name)) { // 다음 항목 앞까지(뒤따르는 크기 기록 포함) 그대로
+      const seg = b.subarray(en.off, i + 1 < order.length ? order[i + 1].off : zip.cdOff);
+      out.push(seg); pos += seg.length;
+      continue;
+    }
+    const raw = enc.encode(changed.get(en.name)), data = await pipe(raw, new CompressionStream("deflate-raw"));
+    const name = en.cd.subarray(46, 46 + u16(en.cd, 28)), h = new Uint8Array(30 + name.length);
+    const flags = en.flags & 0x800, crc = crc32(raw); // 이름이 UTF-8이라는 표시만 남긴다(크기를 뒤에 적는 방식은 쓰지 않는다)
+    put32(h, 0, 0x04034b50); put16(h, 4, 20); put16(h, 6, flags); put16(h, 8, 8); h.set(en.cd.subarray(12, 16), 10);
+    put32(h, 14, crc); put32(h, 18, data.length); put32(h, 22, raw.length); put16(h, 26, name.length); h.set(name, 30);
+    out.push(h, data); pos += h.length + data.length;
+    patch.set(en, { flags, crc, csize: data.length, usize: raw.length });
+  }
+  const cdStart = pos;
+  for (const en of zip.entries) {
+    const cd = en.cd.slice(), pt = patch.get(en);
+    put32(cd, 42, newOff.get(en));
+    if (pt) { put16(cd, 8, pt.flags); put16(cd, 10, 8); put32(cd, 16, pt.crc); put32(cd, 20, pt.csize); put32(cd, 24, pt.usize); }
+    out.push(cd); pos += cd.length;
+  }
+  const eocd = zip.eocd.slice();
+  put32(eocd, 12, pos - cdStart); put32(eocd, 16, cdStart);
+  out.push(eocd); pos += eocd.length;
+  const res = new Uint8Array(pos);
+  let at = 0;
+  for (const part of out) { res.set(part, at); at += part.length; }
+  return res;
+}
+
+// bytes: 사용자가 고른 xlsx(Uint8Array). ledgerRows: 대장 행(myLedger.js의 LedgerRow).
+// → { bytes(새 행이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
+export async function appendLedgerRows(bytes, ledgerRows) {
+  if (!bytes || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(NOT_XLSX); // 옛 xls·암호 걸린 파일은 zip이 아니다
+  const zip = readZip(bytes);
+  const text = name => { const en = zip.entries.find(x => x.name === name); return en ? unzipText(bytes, en) : null; };
+  const [wb, rels, stylesXml] = await Promise.all([text("xl/workbook.xml"), text("xl/_rels/workbook.xml.rels"), text("xl/styles.xml")]);
+  if (!wb || !rels || !stylesXml) throw new Error(NOT_XLSX);
+  const sheetPath = name => {
+    const tag = (wb.match(/<sheet\b[^>]*>/g) || []).find(t => unesc(attr(t, "name") ?? "") === name);
+    const rel = tag && (rels.match(/<Relationship\b[^>]*>/g) || []).find(t => attr(t, "Id") === attr(tag, "r:id"));
+    const target = rel && attr(rel, "Target");
+    return target ? (target.startsWith("/") ? target.slice(1) : "xl/" + target) : null;
+  };
+  const sstXml = (await text("xl/sharedStrings.xml")) || "";
+  const sst = (sstXml.match(/<si\/>|<si>[\s\S]*?<\/si>/g) || []).map(si => unesc([...si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("")));
+  const styles = openStyles(stylesXml);
+
+  const sheets = [], changed = new Map();
+  let main = null;
+  for (const name of SHEETS) {
+    const path = sheetPath(name), xml = path && await text(path);
+    if (!xml) {
+      if (name === MAIN) throw new Error("'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요");
+      sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: "시트가 없습니다" });
+      continue;
+    }
+    const res = appendToSheet(name, xml, sst, styles, ledgerRows);
+    if (res.skipped) {
+      if (name === MAIN) throw new Error(`'기초자료' 시트: ${res.skipped}`);
+      sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: res.skipped });
+      continue;
+    }
+    if (name === MAIN) main = res;
+    sheets.push(res.info);
+    if (res.xml) changed.set(path, res.xml);
+  }
+  const report = { added: main.info.added, pns: main.pns, sheets, notReady: main.notReady, notComputable: main.notComputable };
+  if (!changed.size) return { bytes, report };
+  const stylesOut = styles.save();
+  if (stylesOut) changed.set("xl/styles.xml", stylesOut);
+  return { bytes: await writeZip(bytes, zip, changed), report };
+}

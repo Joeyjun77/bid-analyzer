@@ -1,0 +1,188 @@
+// 자사 투찰 대장 — 인포21C 나의투찰성향을 모은 표 + 쓰던 "년도별_나라장터자료" 엑셀에 이어 쓰기.
+// 표시·내려받기 전용(스펙 .scratch/my-bid-ledger/spec.md §6.2, §6.4). 상태(rows)는 App이 들고 있다.
+import React, { useState, useMemo, useRef } from "react";
+import * as XLSX from "xlsx";
+import { C } from "../lib/constants.js";
+import { COMPANY, parseLedgerRows, filterLedger, firstNum, firstPlaceRate } from "../lib/myLedger.js";
+import { appendLedgerRows } from "../lib/ledgerXlsx.js";
+import { sbSaveLedger } from "../lib/supabase.js";
+
+const STEP = 200;
+const fmtNum = v => (v == null ? "—" : Number(v).toLocaleString("ko-KR"));
+const fmtRate = v => (v == null ? "—" : v.toFixed(4));
+const pad = n => String(n).padStart(2, "0");
+const stamp = (d = new Date()) => `${pad(d.getFullYear() % 100)}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+const tick = () => new Promise(r => setTimeout(r, 30)); // 무거운 계산 전에 "읽는 중" 문구가 먼저 그려지게
+
+const COLS = [
+  { label: "번호", w: 62, num: true, get: r => r.seq_no ?? "—" },
+  { label: "입찰번호", w: 150, get: r => r.pn_no },
+  { label: "공고명", w: 300, get: r => r.pn ?? "—" },
+  { label: "발주처", w: 190, get: r => r.ag ?? "—" },
+  { label: "업종", w: 54, get: r => r.cat ?? "—" },
+  { label: "개찰일", w: 104, get: r => r.od ?? "—" },
+  { label: "예비기초금액", w: 112, num: true, get: r => fmtNum(r.ba) },
+  { label: "A값", w: 96, num: true, get: r => fmtNum(r.av) },
+  { label: "예정가격", w: 112, num: true, get: r => fmtNum(r.xp) },
+  { label: "1등 투찰률", w: 84, num: true, get: r => fmtRate(firstPlaceRate(r)) },
+  { label: "발주처사정율", w: 88, num: true, get: r => fmtRate(firstNum(r.ar1_text)) },
+  { label: "자사순위", w: 96, num: true, get: r => r.own_rank },
+  { label: "1순위업체", w: 150, get: r => r.co ?? "—" },
+];
+const btn = { padding: "5px 12px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 6, cursor: "pointer" };
+const ctl = { padding: "4px 8px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5 };
+const cell = { padding: "4px 8px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: "1px solid " + C.bdr };
+
+function rankCell(v) {
+  if (v == null) return "—";
+  if (v < 0) return <span style={{ color: C.txd }}>하한 미달({v})</span>;
+  return <span style={{ fontWeight: v === 1 ? 700 : 400, color: v === 1 ? C.gold : C.txt }}>{v.toLocaleString("ko-KR")}</span>;
+}
+
+// 엑셀이 파일을 잠가 두면 브라우저가 영어 오류를 낸다 — 무엇을 하면 되는지로 바꿔 알린다
+const readBytes = async file => {
+  try { return new Uint8Array(await file.arrayBuffer()); }
+  catch { throw new Error("파일을 읽지 못했습니다 — 엑셀에서 열려 있으면 닫고 다시 고르세요"); }
+};
+
+export default function MyLedgerView({ rows, error, onReload }) {
+  const [g2bOnly, setG2bOnly] = useState(true);
+  const [year, setYear] = useState("");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState("od_desc");
+  const [show, setShow] = useState(STEP);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState(null);   // { type: "ok" | "err", text }
+  const [result, setResult] = useState(null); // 이어 쓰기 결과 { report, bytes, name }
+  const seedRef = useRef(null), appendRef = useRef(null);
+
+  const years = useMemo(() => [...new Set((rows || []).map(r => (r.od_date || "").slice(0, 4)).filter(Boolean))].sort().reverse(), [rows]);
+  const shown = useMemo(() => filterLedger(rows || [], { g2bOnly, year, q, sort }), [rows, g2bOnly, year, q, sort]);
+  const latest = useMemo(() => (rows || []).reduce((m, r) => (r.od_date && r.od_date > m ? r.od_date : m), ""), [rows]);
+  const reset = fn => v => { fn(v); setShow(STEP); };
+
+  // 처음 한 번: 쓰던 파일의 "기초자료" 시트를 대장에 채운다
+  const onSeed = async file => {
+    setNote(null); setResult(null); setBusy("기준 파일을 읽는 중… (10초쯤 걸립니다)");
+    try {
+      await tick();
+      const wb = XLSX.read(await readBytes(file), { type: "array", raw: true, sheets: ["기초자료"] });
+      const ws = wb.Sheets["기초자료"];
+      if (!ws) throw new Error("'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요");
+      const parsed = parseLedgerRows(XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true }), "seed");
+      if (!parsed.length) throw new Error("기초자료 시트에서 읽은 행이 없습니다");
+      if (!window.confirm(`${parsed.length.toLocaleString()}행을 대장에 채웁니다. 계속할까요?`)) return;
+      setBusy("대장에 저장하는 중…");
+      const r = await sbSaveLedger(parsed);
+      setNote({ type: "ok", text: `기준 파일 반영: 새 ${r.added.toLocaleString()}건 · 갱신 ${r.updated.toLocaleString()}건` + (r.skippedSeed ? ` · 나의투찰성향으로 이미 들어온 ${r.skippedSeed}건은 그대로 둠` : "") + (r.dupes ? ` · 파일 안 중복 ${r.dupes}건` : "") });
+      onReload();
+    } catch (e) { setNote({ type: "err", text: e.message }); }
+    finally { setBusy(""); }
+  };
+
+  // 쓰던 파일을 골라 새 행만 이어 쓴 사본을 만든다(원본은 그대로)
+  const onAppend = async file => {
+    setNote(null); setResult(null); setBusy("엑셀에 이어 쓰는 중… (10초쯤 걸립니다)");
+    try {
+      await tick();
+      const src = await readBytes(file);
+      const { bytes, report } = await appendLedgerRows(src, rows);
+      setResult({ report, bytes: bytes === src ? null : bytes, name: `년도별_나라장터자료_${stamp()}.xlsx` });
+    } catch (e) { setNote({ type: "err", text: e.message }); }
+    finally { setBusy(""); }
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([result.bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = document.createElement("a"); a.href = url; a.download = result.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
+  if (error) return <div style={{ padding: 16, color: "#ef6f6f", fontSize: 13 }}>{error} <button onClick={onReload} style={{ ...btn, marginLeft: 8 }}>다시 읽기</button></div>;
+  if (rows === null) return <div style={{ padding: 24, color: C.txm, fontSize: 13 }}>대장을 읽는 중…</div>;
+
+  const rep = result?.report;
+  return (
+    <div>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <span style={{ fontWeight: 700, color: C.txt, fontSize: 13 }}>{COMPANY}</span>
+        <span style={{ color: C.txm, fontSize: 12 }}>{rows.length ? `마지막 반영: 개찰일 ${latest.slice(2) || "—"}까지 · ${rows.length.toLocaleString()}건` : "대장이 비어 있습니다"}</span>
+        <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
+          <button disabled={!!busy} onClick={() => seedRef.current.click()} style={btn} title="쓰던 년도별_나라장터자료 파일의 '기초자료' 시트를 대장에 채웁니다. 처음 한 번만 하면 됩니다.">기준 파일에서 채우기</button>
+          <button disabled={!!busy || !rows.length} onClick={() => appendRef.current.click()} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }} title="쓰던 년도별_나라장터자료 파일을 고르면, 대장에만 있는 새 행을 맨 아래에 이어 쓴 새 파일을 만듭니다. 고른 파일은 바뀌지 않습니다.">엑셀에 이어 쓰기</button>
+        </span>
+        <input ref={seedRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onSeed(f); }} />
+        <input ref={appendRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f); }} />
+      </div>
+
+      {busy && <div style={{ padding: "8px 12px", marginBottom: 10, background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8, color: C.txm, fontSize: 12 }}>{busy}</div>}
+      {note && <div style={{ padding: "8px 12px", marginBottom: 10, background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8, color: note.type === "err" ? "#ef6f6f" : "#5dca96", fontSize: 12 }}>{note.text}</div>}
+      {rep && (
+        <div style={{ padding: "10px 12px", marginBottom: 10, background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8, fontSize: 12, color: C.txt }}>
+          {result.bytes ? (
+            <>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                새 행 {rep.added.toLocaleString()}건 · 글자 크기가 바뀌는 기존 칸 {rep.sheets.reduce((s, x) => s + x.bumped, 0).toLocaleString()}개 · 시트 {rep.sheets.filter(x => x.added).length}장
+              </div>
+              {rep.sheets.map(x => <div key={x.name} style={{ color: C.txm }}>{x.name}: {x.skipped ? `건너뜀 — ${x.skipped}` : x.added ? `${x.firstRow}~${x.lastRow}행에 ${x.added}건, 같은 구간 기존 칸 ${x.bumped}개` : "새 행 없음"}</div>)}
+              <div style={{ color: C.txm, marginTop: 4 }}>받은 파일을 엑셀로 열어 확인한 뒤 쓰던 파일을 바꾸세요. 새 행은 맨 아래에 있습니다. 고른 파일은 바뀌지 않았습니다.</div>
+              <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center" }}>
+                <button onClick={download} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }}>내려받기</button>
+                <span style={{ color: C.txd }}>{result.name}</span>
+                <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: "auto" }}>닫기</button>
+              </div>
+            </>
+          ) : <div>추가할 새 행이 없습니다 — 고른 파일에 대장의 나라장터 공고가 이미 모두 있습니다. <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: 8 }}>닫기</button></div>}
+          {rep.notReady > 0 && <div style={{ color: C.txm, marginTop: 4 }}>결과 대기 {rep.notReady}건 — 예정가격·1순위금액이 아직 없어 다음에 넣습니다.</div>}
+          {rep.notComputable.length > 0 && <div style={{ color: "#ef6f6f", marginTop: 4 }}>계산 불가 {rep.notComputable.length}건(넣지 않음): {rep.notComputable.slice(0, 5).join(", ")}{rep.notComputable.length > 5 ? " 외" : ""}</div>}
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <div style={{ padding: 24, color: C.txm, fontSize: 13, lineHeight: 1.7 }}>
+          처음이라면 <b>기준 파일에서 채우기</b>로 쓰던 년도별_나라장터자료 파일을 한 번 올려 주세요.<br />
+          그 뒤로는 인포21C 나의투찰성향 엑셀을 데이터 탭에 올리면 이 표에 더해집니다.
+        </div>
+      ) : (
+        <>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 12, color: C.txm }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }} title="년도별_나라장터자료 파일에는 나라장터 공고만 들어갑니다. 끄면 국방전자조달·한전 등 다른 곳의 공고도 보입니다.">
+              <input type="checkbox" checked={g2bOnly} onChange={e => reset(setG2bOnly)(e.target.checked)} />나라장터만
+            </label>
+            <select value={year} onChange={e => reset(setYear)(e.target.value)} style={ctl}>
+              <option value="">전체 연도</option>
+              {years.map(y => <option key={y} value={y}>{y}년</option>)}
+            </select>
+            <input value={q} onChange={e => reset(setQ)(e.target.value)} placeholder="공고명·입찰번호·발주처 검색" style={{ ...ctl, minWidth: 240 }} />
+            <select value={sort} onChange={e => reset(setSort)(e.target.value)} style={ctl}>
+              <option value="od_desc">개찰일 최신순</option>
+              <option value="seq_desc">번호순</option>
+            </select>
+            <span>표시 {Math.min(show, shown.length).toLocaleString()} / {shown.length.toLocaleString()}행</span>
+          </div>
+          <div style={{ overflowX: "auto", border: "1px solid " + C.bdr, borderRadius: 8 }}>
+            <table style={{ borderCollapse: "collapse", fontSize: 12, tableLayout: "fixed", width: COLS.reduce((s, c) => s + c.w, 0) }}>
+              <colgroup>{COLS.map(c => <col key={c.label} style={{ width: c.w }} />)}</colgroup>
+              <thead>
+                <tr style={{ background: C.bg3, color: C.txm }}>
+                  {COLS.map(c => <th key={c.label} style={{ ...cell, padding: "6px 8px", textAlign: c.num ? "right" : "left", fontWeight: 600 }}>{c.label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.slice(0, show).map(r => (
+                  <tr key={r.pn_no}>
+                    {COLS.map(c => {
+                      const v = c.get(r);
+                      return <td key={c.label} title={c.label === "자사순위" ? undefined : String(v)} style={{ ...cell, textAlign: c.num ? "right" : "left", color: C.txt }}>{c.label === "자사순위" ? rankCell(v) : v}</td>;
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {shown.length > show && <div style={{ textAlign: "center", marginTop: 10 }}><button onClick={() => setShow(show + STEP)} style={btn}>더 보기 (+{STEP})</button></div>}
+          {shown.length === 0 && <div style={{ padding: 16, color: C.txd, fontSize: 12 }}>조건에 맞는 행이 없습니다.</div>}
+        </>
+      )}
+    </div>
+  );
+}
