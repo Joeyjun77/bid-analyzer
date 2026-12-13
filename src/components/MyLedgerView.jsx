@@ -14,24 +14,26 @@ const pad = n => String(n).padStart(2, "0");
 const stamp = (d = new Date()) => `${pad(d.getFullYear() % 100)}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
 const tick = () => new Promise(r => setTimeout(r, 30)); // 무거운 계산 전에 "읽는 중" 문구가 먼저 그려지게
 
+// w = 고정 폭(px). flex = 남는 폭을 나눠 갖는 비율(%) — 긴 글자 칸만 줄었다 늘었다 해서 13열이 한 화면에 들어온다
 const COLS = [
-  { label: "번호", w: 62, num: true, get: r => r.seq_no ?? "—" },
-  { label: "입찰번호", w: 150, get: r => r.pn_no },
-  { label: "공고명", w: 300, get: r => r.pn ?? "—" },
-  { label: "발주처", w: 190, get: r => r.ag ?? "—" },
-  { label: "업종", w: 54, get: r => r.cat ?? "—" },
-  { label: "개찰일", w: 104, get: r => r.od ?? "—" },
-  { label: "예비기초금액", w: 112, num: true, get: r => fmtNum(r.ba) },
-  { label: "A값", w: 96, num: true, get: r => fmtNum(r.av) },
-  { label: "예정가격", w: 112, num: true, get: r => fmtNum(r.xp) },
-  { label: "1등 투찰률", w: 84, num: true, get: r => fmtRate(firstPlaceRate(r)) },
-  { label: "발주처사정율", w: 88, num: true, get: r => fmtRate(firstNum(r.ar1_text)) },
-  { label: "자사순위", w: 96, num: true, get: r => r.own_rank },
-  { label: "1순위업체", w: 150, get: r => r.co ?? "—" },
+  { label: "번호", w: 52, num: true, get: r => r.seq_no ?? "—" },
+  { label: "입찰번호", w: 136, get: r => r.pn_no },
+  { label: "공고명", flex: 46, get: r => r.pn ?? "—" },
+  { label: "발주처", flex: 31, get: r => r.ag ?? "—" },
+  { label: "업종", w: 42, get: r => r.cat ?? "—" },
+  { label: "개찰일", w: 96, get: r => r.od ?? "—" },
+  { label: "예비기초금액", w: 100, num: true, get: r => fmtNum(r.ba) },
+  { label: "A값", w: 84, num: true, get: r => fmtNum(r.av) },
+  { label: "예정가격", w: 100, num: true, get: r => fmtNum(r.xp) },
+  { label: "1등 투찰률", w: 74, num: true, get: r => fmtRate(firstPlaceRate(r)) },
+  { label: "발주처사정율", w: 84, num: true, get: r => fmtRate(firstNum(r.ar1_text)) },
+  { label: "자사순위", w: 116, num: true, get: r => r.own_rank },
+  { label: "1순위업체", flex: 23, get: r => r.co ?? "—" },
 ];
+const colW = c => (c.flex ? { width: c.flex + "%", maxWidth: 0 } : { width: c.w, minWidth: c.w }); // maxWidth 0 = 내용 길이가 폭을 밀어내지 않게
 const btn = { padding: "5px 12px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 6, cursor: "pointer" };
 const ctl = { padding: "4px 8px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5 };
-const cell = { padding: "4px 8px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: "1px solid " + C.bdr };
+const cell = { padding: "4px 6px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: "1px solid " + C.bdr };
 
 function rankCell(v) {
   if (v == null) return "—";
@@ -160,11 +162,10 @@ export default function MyLedgerView({ rows, error, onReload }) {
             <span>표시 {Math.min(show, shown.length).toLocaleString()} / {shown.length.toLocaleString()}행</span>
           </div>
           <div style={{ overflowX: "auto", border: "1px solid " + C.bdr, borderRadius: 8 }}>
-            <table style={{ borderCollapse: "collapse", fontSize: 12, tableLayout: "fixed", width: COLS.reduce((s, c) => s + c.w, 0) }}>
-              <colgroup>{COLS.map(c => <col key={c.label} style={{ width: c.w }} />)}</colgroup>
+            <table style={{ borderCollapse: "collapse", fontSize: 12, width: "100%", minWidth: 1180 }}>
               <thead>
                 <tr style={{ background: C.bg3, color: C.txm }}>
-                  {COLS.map(c => <th key={c.label} style={{ ...cell, padding: "6px 8px", textAlign: c.num ? "right" : "left", fontWeight: 600 }}>{c.label}</th>)}
+                  {COLS.map(c => <th key={c.label} style={{ ...cell, ...colW(c), padding: "6px 6px", textAlign: c.num ? "right" : "left", fontWeight: 600 }}>{c.label}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -172,7 +173,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
                   <tr key={r.pn_no}>
                     {COLS.map(c => {
                       const v = c.get(r);
-                      return <td key={c.label} title={c.label === "자사순위" ? undefined : String(v)} style={{ ...cell, textAlign: c.num ? "right" : "left", color: C.txt }}>{c.label === "자사순위" ? rankCell(v) : v}</td>;
+                      return <td key={c.label} title={c.label === "자사순위" ? undefined : String(v)} style={{ ...cell, ...colW(c), textAlign: c.num ? "right" : "left", color: C.txt }}>{c.label === "자사순위" ? rankCell(v) : v}</td>;
                     })}
                   </tr>
                 ))}
