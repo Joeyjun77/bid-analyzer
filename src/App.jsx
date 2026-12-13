@@ -761,14 +761,14 @@ export default function App(){
   // 입찰서류함 예측 (복수 파일 지원)
   const loadPredFiles=useCallback(async(fileList)=>{
     if(syncingRef.current){setMsg({type:"err",text:"최신 데이터 동기화 중입니다 — 잠시 후 다시 올려 주세요"});return}
-    if(!fileList||!fileList.length)return;
+    const files=Array.from(fileList||[]);if(!files.length)return; // 호출한 쪽이 입력창을 비우면 FileList도 같이 비워진다 — 먼저 복사
     if(!Object.keys(allS.ts||{}).length){setMsg({type:"err",text:"낙찰 데이터를 먼저 로드해주세요 (통계 없음)"});return}
     setBusy(true);setMsg({type:"",text:""});
     // ★ agAss guard: 비어있으면 자동 fetch
     let curAgAss=agAss;
     if(!Object.keys(curAgAss).length){try{curAgAss=await sbFetchAgAssumedStats()||{};setAgAss(curAgAss)}catch(e){curAgAss={}}}
     let totalResults=[];let successCount=0;let failCount=0;const logs=[];
-    for(const file of Array.from(fileList)){
+    for(const file of files){
       try{const{rows}=await parseFile(file);
         // ★ 가드: SUCVIEW 상세·낙찰정보리스트를 예측탭에 잘못 업로드 차단 (입찰서류함만 허용)
         if(isSucviewFile(rows)){logs.push({name:file.name,ok:false,msg:"SUCVIEW 상세 파일은 데이터탭에 업로드해주세요"});failCount++;continue}
@@ -809,8 +809,8 @@ export default function App(){
         try{await sbRecordSnapshots(newPreds.map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
       }
     }
-    const summary=fileList.length===1?logs[0]?.ok?`${totalResults.length}건 예측 완료 · DB 저장`:logs[0]?.msg
-      :`${fileList.length}개 파일 처리: 성공 ${successCount} · 실패 ${failCount} · 총 ${totalResults.length}건 예측`;
+    const summary=files.length===1?logs[0]?.ok?`${totalResults.length}건 예측 완료 · DB 저장`:logs[0]?.msg
+      :`${files.length}개 파일 처리: 성공 ${successCount} · 실패 ${failCount} · 총 ${totalResults.length}건 예측`;
     const protectedNote=protectedKeys.size?` · 이미 매칭된 ${protectedKeys.size}건은 보호되어 갱신하지 않음`:"";
     setMsg({type:failCount>0&&successCount===0?"err":"ok",text:summary+protectedNote});setBusy(false)},[allS,bidDetails,agencyPred,floorBench,agAss,win1stDistMap,ownScore,adjHist,pcDistMap]);
 
