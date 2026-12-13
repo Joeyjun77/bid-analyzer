@@ -14,6 +14,12 @@ const UNSUPPORTED = "이 파일의 압축 형식은 이어 쓰기를 지원하�
 const SIZES = [8, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48];
 export const fontSizeFor = n => (n >= 17 ? 50 : SIZES[Math.max(n, 1) - 1]);
 export const rateBucket3 = v => Math.floor(v * 1000 + 1e-7); // 버림. 1e-7은 100.472가 100471.999…로 떨어지는 것을 막는다
+// 사정율 칸 채움색 = 소수 첫째 자리가 짝수냐 홀수냐(0.1 단위 띠). 색 자체는 그 파일에서 많이 쓰인 것을 따른다 (스펙 §3.3)
+const oddTenth = v => Math.floor(v * 10 + 1e-7) & 1;
+const RED = '<color rgb="FFFF0000"/>', BLACK = '<color theme="1"/>';
+// 공고명 끝의 꼬리말(예: "//(고양시)")과 예비기초금액 10억 — 사용자 파일에서 그 칸의 색이 갈리는 기준 (스펙 §3.3)
+const tailTag = s => (String(s ?? "").match(/\/\/\s*\(([^)]*)\)\s*$/) || [])[1] ?? "";
+const BIG_BA = 1e9;
 
 const dec = new TextDecoder(), enc = new TextEncoder();
 const ENT = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
@@ -24,34 +30,41 @@ const attr = (tag, name) => (tag.match(new RegExp(`\\b${name}="([^"]*)"`)) || []
 const squash = s => String(s ?? "").replace(/\s+/g, "");
 const withS = (attrs, s) => (/\bs="\d+"/.test(attrs) ? attrs.replace(/\bs="\d+"/, `s="${s}"`) : ` s="${s}"` + attrs);
 
-// 서식 표: "같은 서식인데 글자 크기만 다른 것"을 찾고, 없으면 끝에 더한다
+// 서식 표: "같은 서식인데 글자 크기·글자색·채움만 다른 것"을 찾고, 없으면 끝에 더한다
 function openStyles(xml) {
   const fm = xml.match(/<fonts\b([^>]*)>([\s\S]*?)<\/fonts>/), xm = xml.match(/<cellXfs\b([^>]*)>([\s\S]*?)<\/cellXfs>/);
   if (!fm || !xm) throw new Error("서식 표(styles.xml)를 읽지 못했습니다");
   const fonts = fm[2].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
   const xfs = xm[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
   const n0 = [fonts.length, xfs.length], cache = new Map();
-  const resize = (font, pt) => {
-    const sz = `<sz val="${pt}"/>`;
-    if (/<sz\b/.test(font)) return font.replace(/<sz\b[^>]*\/>/, sz);
-    return /^<font\b[^>]*\/>$/.test(font) ? `<font>${sz}</font>` : font.replace(/^<font\b[^>]*>/, m => m + sz);
+  // 글꼴의 하위 항목 하나를 바꾸거나 넣는다(글꼴 안 항목은 순서가 자유롭다)
+  const setChild = (font, tag, child) => {
+    const re = new RegExp(`<${tag}\\b[^>]*/>`);
+    if (re.test(font)) return font.replace(re, child);
+    return /^<font\b[^>]*\/>$/.test(font) ? `<font>${child}</font>` : font.replace(/^<font\b[^>]*>/, m => m + child);
   };
+  const setAttr = (xf, name, v) => (new RegExp(`\\b${name}="`).test(xf) ? xf.replace(new RegExp(`\\b${name}="[^"]*"`), `${name}="${v}"`) : xf.replace(/^<xf\b/, `<xf ${name}="${v}"`));
+  const xfAt = s => { const xf = xfs[s]; if (!xf) throw new Error("서식 번호 " + s + "가 서식 표에 없습니다"); return xf; };
   return {
-    withSize(base, pt) {
-      const key = base + ":" + pt;
+    fillOf: s => +(attr(xfAt(s), "fillId") ?? 0),
+    // base 서식에서 글자 크기(pt, null이면 그대로), 채움(fillId, null이면 그대로), 글자색(red: true 빨강 · false 빨강이면 검정으로 · null 그대로)만 바꾼 서식 번호
+    variant(base, pt, fillId = null, red = null) {
+      const key = base + ":" + pt + ":" + fillId + ":" + red;
       if (cache.has(key)) return cache.get(key);
-      const xf = xfs[base];
-      if (!xf) throw new Error("서식 번호 " + base + "가 서식 표에 없습니다");
-      const font = fonts[+(attr(xf, "fontId") ?? 0)] ?? "<font/>";
-      let res = base;
-      if (+(attr(font.match(/<sz\b[^>]*>/)?.[0] ?? "", "val") ?? NaN) !== pt) {
-        const want = resize(font, pt);
-        let fi = fonts.indexOf(want);
-        if (fi < 0) fi = fonts.push(want) - 1;
-        const wantXf = /\bfontId="/.test(xf) ? xf.replace(/\bfontId="\d+"/, `fontId="${fi}"`) : xf.replace(/^<xf\b/, `<xf fontId="${fi}"`);
-        res = xfs.indexOf(wantXf);
-        if (res < 0) res = xfs.push(wantXf) - 1;
+      const xf = xfAt(base), font0 = fonts[+(attr(xf, "fontId") ?? 0)] ?? "<font/>";
+      let font = font0, want = xf;
+      if (pt != null && +(attr(font.match(/<sz\b[^>]*>/)?.[0] ?? "", "val") ?? NaN) !== pt) font = setChild(font, "sz", `<sz val="${pt}"/>`);
+      const isRed = /<color\b[^>]*rgb="FFFF0000"/.test(font);
+      if (red === true && !isRed) font = setChild(font, "color", RED);
+      if (red === false && isRed) font = setChild(font, "color", BLACK);
+      if (font !== font0) {
+        let fi = fonts.indexOf(font);
+        if (fi < 0) fi = fonts.push(font) - 1;
+        want = setAttr(want, "fontId", fi);
       }
+      if (fillId != null && fillId !== +(attr(xf, "fillId") ?? 0)) want = setAttr(setAttr(want, "fillId", fillId), "applyFill", 1);
+      let res = base;
+      if (want !== xf) { res = xfs.indexOf(want); if (res < 0) res = xfs.push(want) - 1; }
       cache.set(key, res);
       return res;
     },
@@ -86,7 +99,7 @@ function cellsOf(row, want) {
 }
 const textOf = (c, sst) => (!c || c.raw == null ? null : c.t === "s" ? sst[+c.raw] ?? null : unesc(c.raw));
 const numOf = c => (c && c.raw != null && c.raw !== "" && (c.t == null || c.t === "n") && Number.isFinite(+c.raw) ? +c.raw : null);
-const WANT = new Set(["A", "B", "K", "L"]);
+const WANT = new Set(["A", "B", "C", "D", "G", "K", "L"]);
 
 // 돌려주는 값: { skipped } | { info, pns, notReady, notComputable, xml(바뀐 것이 없으면 null) }
 function appendToSheet(name, xml, sst, styles, ledgerRows) {
@@ -108,7 +121,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
     if (row.r === 1) continue;
     const cs = cellsOf(row, WANT), pn = (textOf(cs.B, sst) || "").trim(), l = numOf(cs.L);
     if (pn) have.add(pn);
-    if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l });
+    if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l, ag: squash(textOf(cs.D, sst)), c: textOf(cs.C, sst), g: numOf(cs.G) });
   }
   const tmpl = data.reduce((a, b) => (b.seq != null && (!a || b.seq > a.seq) ? b : a), null); // 번호가 가장 큰 행 = 가장 최근에 넣은 행
   if (!tmpl) return { skipped: "번호와 발주처사정율이 있는 자료 행이 없습니다" };
@@ -139,34 +152,54 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   for (const f of fresh) { touched.K.add(inc("K", f.k)); touched.L.add(inc("L", f.l)); }
   const sizeOf = (col, v) => fontSizeFor(cnt[col].get(rateBucket3(v)));
 
+  // 채움색: 칸마다 "같은 갈래"의 기존 칸에서 가장 많이 쓰인 채움을 고른다(본보기 행 하나의 색을 베끼면 어긋난다).
+  // 갈래 = 사정율은 소수 첫째 자리 짝/홀, 발주처는 이름, 공고명은 꼬리말, 예비기초금액은 10억 이상 여부. null이면 가를 수 없는 칸
+  const kinds = (c, ag, g, k, l) => ({ C: tailTag(c), D: ag || null, G: g == null ? null : g >= BIG_BA, K: k == null ? null : oddTenth(k), L: oddTenth(l) });
+  const votes = new Map();
+  for (const d of data) for (const [col, kind] of Object.entries(kinds(d.c, d.ag, d.g, d.k, d.l))) {
+    const cell = d.cs[col];
+    if (kind == null || !cell) continue;
+    const key = col + "|" + kind, m = votes.get(key) || votes.set(key, new Map()).get(key), f = styles.fillOf(cell.s ?? 0);
+    m.set(f, (m.get(f) || 0) + 1);
+  }
+  // 그 갈래의 기존 칸이 없으면: 사정율은 본보기 행 색(null), 나머지는 색 없음(0) — 처음 보는 발주처에 남의 색을 입히지 않는다
+  const fillFor = (col, kind) => [...(votes.get(col + "|" + kind) || [])].reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0] ?? (col === "K" || col === "L" ? null : 0);
+
+  // 글자색: 같은 구간에 같은 발주처가 2건 이상이면 발주처사정율을 빨강으로. 새 행이 낀 묶음만 본다
+  const pair = new Map(), pairKey = (l, ag) => (ag ? rateBucket3(l) + "|" + ag : null);
+  for (const f of fresh) { const key = pairKey(f.l, squash(f.r.ag)); if (key) pair.set(key, (pair.get(key) || 0) + 1); }
+  for (const d of data) { const key = pairKey(d.l, d.ag); if (pair.has(key)) pair.set(key, pair.get(key) + 1); }
+  const paired = (l, ag) => pair.get(pairKey(l, ag)) >= 2;
+
   // 새 행이 들어간 구간은 기존 칸도 새 건수의 크기로(사용자 결정 2026-12-13). 그 밖의 구간은 건드리지 않는다
   const edits = [];
   for (const d of data) for (const col of ["K", "L"]) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
     if (v == null || !touched[col].has(rateBucket3(v))) continue;
-    const ns = styles.withSize(c.s ?? 0, sizeOf(col, v));
+    const ns = styles.variant(c.s ?? 0, sizeOf(col, v), null, col === "L" && paired(d.l, d.ag) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
 
-  // 새 행: 본보기 행의 행 속성과 칸 서식을 그대로 쓴다
+  // 새 행: 본보기 행의 행 속성과 칸 서식을 그대로 쓴다(사정율 두 칸의 크기·채움·글자색, 공고명·발주처·예비기초금액의 채움만 위 규칙대로)
   const tS = cellsOf(tmpl.row);
   const sAttr = (col, s = tS[col]?.s) => (s == null ? "" : ` s="${s}"`);
-  const num = (col, n, v) => (v == null ? `<c r="${col}${n}"${sAttr(col)}/>` : `<c r="${col}${n}"${sAttr(col)}><v>${v}</v></c>`);
-  const str = (col, n, v) => {
-    if (v == null || v === "") return `<c r="${col}${n}"${sAttr(col)}/>`;
+  const num = (col, n, v, s) => (v == null ? `<c r="${col}${n}"${sAttr(col, s)}/>` : `<c r="${col}${n}"${sAttr(col, s)}><v>${v}</v></c>`);
+  const str = (col, n, v, s) => {
+    if (v == null || v === "") return `<c r="${col}${n}"${sAttr(col, s)}/>`;
     const t = esc(v);
-    return `<c r="${col}${n}"${sAttr(col)} t="inlineStr"><is><t${t !== t.trim() ? ' xml:space="preserve"' : ""}>${t}</t></is></c>`;
+    return `<c r="${col}${n}"${sAttr(col, s)} t="inlineStr"><is><t${t !== t.trim() ? ' xml:space="preserve"' : ""}>${t}</t></is></c>`;
   };
   const rowOpen = tmpl.row.open.replace(/ (hidden|collapsed)="[^"]*"/g, ""); // 본보기 행이 필터로 숨겨져 있어도 새 행은 보이게
   let seq = tmpl.seq, n = last.r;
   const rowsXml = fresh.map(({ r, k, l }) => {
     n++; seq++;
-    const p = (r.ar1_text || "").indexOf("(");
+    const p = (r.ar1_text || "").indexOf("("), kd = kinds(r.pn, squash(r.ag), r.ba, k, l);
+    const tint = col => styles.variant(tS[col]?.s ?? 0, null, fillFor(col, kd[col]));
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
-      num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn), str("D", n, r.ag), str("E", n, r.cat), str("F", n, r.od),
-      num("G", n, r.ba), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
-      `<c r="K${n}"${sAttr("K", styles.withSize(tS.K?.s ?? 0, sizeOf("K", k)))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
-      `<c r="L${n}"${sAttr("L", styles.withSize(tS.L?.s ?? 0, sizeOf("L", l)))}><v>${l}</v></c>`,
+      num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od),
+      num("G", n, r.ba, tint("G")), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
+      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
+      `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
       str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
       str("N", n, r.own_adj_text), str("O", n, r.dev_text), str("P", n, r.fr_text), str("Q", n, r.own_ratio_text),
       num("R", n, r.own_bid), num("S", n, r.bp), num("T", n, r.bp_diff), num("U", n, r.floor_price), num("V", n, r.floor_diff), num("W", n, r.own_rank),

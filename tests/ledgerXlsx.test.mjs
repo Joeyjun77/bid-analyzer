@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx/xlsx.mjs";
 import { fontSizeFor, rateBucket3, appendLedgerRows } from "../src/lib/ledgerXlsx.js";
 import { firstPlaceRate, SEED_HEADER } from "../src/lib/myLedger.js";
-import { makeFakeXlsx, readSheet, ptOf, fillOf, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
+import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, XF_YELLOW, XF_BLUE, XF_ORANGE, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
 
 const ROWS = [
   { seq: 1, pn: "R26BK00000001-000", k: 100.4729, l: 100.4717 },
@@ -40,11 +40,10 @@ test("새 행은 마지막 값 있는 행 다음, 빈 서식 행 자리에", asy
   assert.deepEqual(report.sheets.map(s => [s.name, s.added, s.firstRow, s.lastRow, s.skipped]), [[MAIN, 1, 4, 4, null], [SUB, 1, 4, 4, null]]);
 });
 
-test("새 행의 서식은 번호가 가장 큰 행을 따른다", async () => {
+test("새 행의 서식은 번호가 가장 큰 행을 따른다(색 규칙이 있는 칸의 색은 따로 정한다)", async () => {
   const { bytes } = await appendLedgerRows(base, [L]);
   const s = readSheet(bytes, MAIN), o = readSheet(base, MAIN);
-  assert.equal(s.get(4).C.s, o.get(3).C.s);
-  assert.equal(fillOf(bytes, s.get(4).K.s), fillOf(base, o.get(3).K.s));
+  for (const c of ["A", "B", "E", "F", "H", "W", "X"]) assert.equal(s.get(4)[c].s, o.get(3)[c].s, c);
   assert.match(entryText(bytes, sheetFile(bytes, MAIN)), /<row r="4" spans="1:25" ht="20.25" customHeight="1">/);
 });
 
@@ -60,9 +59,97 @@ test("같은 구간의 기존 칸도 새 크기, 채움색은 그대로, 다른 
   assert.equal(report.sheets[0].bumped, 3); // L2, L3, K2
 });
 
+// 사용자 파일의 색 규칙: 사정율 칸 채움색은 소수 첫째 자리가 짝수냐 홀수냐로 갈린다(K 파랑/주황, 최근 1,405행 전부)
+const BAND = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4129, l: 100.2311, kXf: XF_BLUE, lXf: XF_BLUE, ag: "경기도 고양시" },
+  { seq: 2, pn: "R26BK00000002-000", k: 100.6708, l: 99.8911, kXf: XF_BLUE, lXf: XF_BLUE, ag: "서울교통공사" },
+  { seq: 3, pn: "R26BK00000003-000", k: 99.9371, l: 100.4712, kXf: XF_ORANGE, lXf: XF_BLUE, ag: "경기도교육청" },
+  { seq: 4, pn: "R26BK00000004-000", k: 99.5364, l: 99.5347, kXf: XF_ORANGE, lXf: XF_ORANGE, ag: "경기도 고양시" }, // 번호가 가장 큰 행 = 주황
+];
+const band = makeFakeXlsx({ rows: BAND });
+const BLUE = "FFDCE6F2", ORANGE = "FFFDEADB";
+
+test("새 행의 사정율 칸 채움색은 본보기 행이 아니라 소수 첫째 자리 짝/홀을 따른다", async () => {
+  const odd = led("R26BK00000010-000", { ar1_text: "99.1700 (-0.8300)", bp: 217300000, ag: "한국철도공사" }); // 1등투찰율 102.5…, 발주처사정율 99.17
+  const { bytes } = await appendLedgerRows(band, [L, odd]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    const [a, b] = [6, 7].map(r => s.get(r));
+    assert.deepEqual([a.B.v, Math.floor(a.K.v * 10) % 2, Math.floor(a.L.v * 10) % 2], ["R26BK00000009-000", 0, 0], name + " 준비: 짝수 자리");
+    assert.deepEqual([fillRgbOf(bytes, a.K.s), fillRgbOf(bytes, a.L.s)], [BLUE, BLUE], name + ": 100.4…는 파랑(본보기 행은 주황)");
+    assert.deepEqual([b.B.v, Math.floor(b.K.v * 10) % 2, Math.floor(b.L.v * 10) % 2], ["R26BK00000010-000", 1, 1], name + " 준비: 홀수 자리");
+    assert.deepEqual([fillRgbOf(bytes, b.K.s), fillRgbOf(bytes, b.L.s)], [ORANGE, ORANGE], name + ": 홀수 자리는 주황");
+    assert.equal(fillOf(bytes, a.C.s), fillOf(band, readSheet(band, name).get(5).C.s), "다른 칸은 본보기 행 그대로");
+  }
+});
+
+test("같은 구간에 같은 발주처가 또 있으면 발주처사정율 글자가 빨강(기존 칸 포함)", async () => {
+  // 새 행: 경기도교육청, 발주처사정율 100.4717 → 기존 3번(경기도교육청 100.4712)과 같은 구간·같은 발주처
+  const { bytes, report } = await appendLedgerRows(band, [L]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name), o = readSheet(band, name);
+    assert.equal(fontColorOf(bytes, s.get(6).L.s), "FFFF0000", name + ": 새 칸");
+    assert.equal(fontColorOf(bytes, s.get(4).L.s), "FFFF0000", name + ": 짝이 된 기존 칸");
+    assert.deepEqual([fillRgbOf(bytes, s.get(4).L.s), ptOf(bytes, s.get(4).L.s)], [BLUE, 8], "기존 칸의 채움은 그대로, 크기는 2건 → 8pt");
+    assert.equal(fontColorOf(bytes, s.get(6).K.s), "theme1", "1등투찰율 칸은 색을 바꾸지 않는다");
+    for (const r of [2, 3, 5]) assert.equal(s.get(r).L.s, o.get(r).L.s, name + ": 다른 구간의 칸 " + r + "행");
+  }
+  assert.equal(report.sheets[0].bumped, 1); // L4(크기·색). K는 새 구간이라 기존 칸 없음
+});
+
+test("같은 구간이어도 발주처가 다르거나 비어 있으면 빨강이 아니다", async () => {
+  const other = await appendLedgerRows(band, [led("R26BK00000009-000", { ag: "경기도 시흥시" })]);
+  const s = readSheet(other.bytes, MAIN);
+  assert.deepEqual([4, 6].map(r => fontColorOf(other.bytes, s.get(r).L.s)), ["theme1", "theme1"]);
+  const blank = await appendLedgerRows(base, [led("R26BK00000009-000", { ag: "" })]); // base의 기존 행은 발주처 칸이 비어 있다
+  const t = readSheet(blank.bytes, MAIN);
+  assert.deepEqual([2, 3, 4].map(r => fontColorOf(blank.bytes, t.get(r).L.s)), ["theme1", "theme1", "theme1"]);
+});
+
+test("본보기 행의 글자가 빨강이어도 새 행은 짝이 없으면 빨강이 아니다", async () => {
+  // 한 번 이어 쓴 파일(마지막 행이 빨강)에 다시 이어 쓴다
+  const once = (await appendLedgerRows(band, [L])).bytes;
+  const { bytes } = await appendLedgerRows(once, [led("R26BK00000011-000", { ar1_text: "101.3000 (1.3000)", ag: "한국전력공사" })]);
+  const s = readSheet(bytes, MAIN);
+  assert.equal(fontColorOf(once, readSheet(once, MAIN).get(6).L.s), "FFFF0000", "준비: 본보기 행이 빨강");
+  assert.deepEqual([s.get(7).B.v, fontColorOf(bytes, s.get(7).L.s)], ["R26BK00000011-000", "theme1"]);
+});
+
+// 사용자 파일의 색 규칙(번호~예비기초금액 열): 발주처마다 정해진 색(99.2%), 공고명 끝 꼬리말 //(고양시), 예비기초금액 10억 이상
+const TINT = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4129, l: 100.2311, ag: "경기도 고양시", dXf: XF_BLUE, pnm: "가로등 공사 //(고양시)", cXf: XF_BLUE, ba: 250000000 },
+  { seq: 2, pn: "R26BK00000002-000", k: 100.6708, l: 99.8911, ag: "경기도 고양시", dXf: XF_BLUE, pnm: "신호등 공사 //(고양시)", cXf: XF_BLUE, ba: 1200000000, gXf: XF_ORANGE },
+  { seq: 3, pn: "R26BK00000003-000", k: 99.9371, l: 100.9712, ag: "경기도 고양시", pnm: "아직 안 칠한 행 //(고양시)", ba: 300000000 },
+  { seq: 4, pn: "R26BK00000004-000", k: 99.2364, l: 99.2347, ag: "서울교통공사", pnm: "변전소 공사", ba: 1500000000, gXf: XF_ORANGE },
+  { seq: 5, pn: "R26BK00000005-000", k: 99.5364, l: 99.5347, ag: "서울교통공사", pnm: "역사 조명", ba: 100000000 },
+  // 번호가 가장 큰 행: 세 칸 모두 색이 있다(공고명은 손으로 칠한 것)
+  { seq: 6, pn: "R26BK00000006-000", k: 99.7364, l: 99.7347, ag: "조달청 인천지방조달청", dXf: XF_YELLOW, pnm: "청사 전기공사", cXf: XF_YELLOW, ba: 2000000000, gXf: XF_ORANGE },
+];
+const tint = makeFakeXlsx({ rows: TINT });
+
+test("새 행의 발주처·공고명·예비기초금액 칸 색은 본보기 행이 아니라 그 파일의 규칙을 따른다", async () => {
+  const goyang = led("R26BK00000009-000", { ag: "경기도  고양시 ", pn: "새 가로등 공사 //(고양시)" }); // 공백이 달라도 같은 발주처. 2억대
+  const metro = led("R26BK00000010-000", { ag: "서울교통공사", pn: "새 변전소 공사", ba: 1100000000, bp: 988385760 }); // 11억
+  const fresh = led("R26BK00000011-000", { ag: "주식회사 처음", pn: "처음 보는 발주처 공사" });
+  const { bytes, report } = await appendLedgerRows(tint, [goyang, metro, fresh]);
+  assert.deepEqual([report.added, report.notComputable], [3, []]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name), o = readSheet(tint, name);
+    const [a, b, c] = [8, 9, 10].map(r => s.get(r));
+    assert.deepEqual([a.B.v, b.B.v, c.B.v], ["R26BK00000009-000", "R26BK00000010-000", "R26BK00000011-000"], name + " 준비");
+    assert.deepEqual([fillRgbOf(tint, o.get(7).C.s), fillRgbOf(tint, o.get(7).D.s), fillRgbOf(tint, o.get(7).G.s)], ["FFFFFF00", "FFFFFF00", ORANGE], name + " 준비: 본보기 행은 노랑·노랑·주황");
+    assert.deepEqual(["C", "D", "G"].map(x => fillRgbOf(bytes, a[x].s)), [BLUE, BLUE, null], name + ": 고양시 = 그 발주처의 색, //(고양시) 꼬리말 색, 10억 미만은 색 없음");
+    assert.deepEqual(["C", "D", "G"].map(x => fillRgbOf(bytes, b[x].s)), [null, null, ORANGE], name + ": 색 없는 발주처, 꼬리말 없음, 10억 이상");
+    assert.deepEqual(["C", "D", "G"].map(x => fillRgbOf(bytes, c[x].s)), [null, null, null], name + ": 처음 보는 발주처는 색 없음");
+    assert.deepEqual(["C", "D", "G"].map(x => ptOf(bytes, a[x].s)), [14, 14, 14], name + ": 글자 크기는 그대로");
+    assert.equal(a.E.s, o.get(7).E.s, name + ": 규칙이 없는 칸은 본보기 행 그대로");
+    for (let r = 2; r <= 7; r++) for (const x of ["C", "D", "G"]) assert.equal(s.get(r)[x].s, o.get(r)[x].s, name + ": 기존 칸 " + x + r);
+  }
+});
+
 test("없는 크기의 서식은 추가되고 개수 표기도 맞다", async () => {
   const before = styleCounts(base), after = styleCounts((await appendLedgerRows(base, [L])).bytes);
-  assert.deepEqual([before.fonts, before.xfs], [3, 6]);
+  assert.deepEqual([before.fonts, before.xfs], [3, 8]);
   assert.equal(after.fonts, 4); // 9pt 하나
   assert.ok(after.xfs > before.xfs);
   assert.deepEqual([after.fontsAttr, after.xfsAttr], [after.fonts, after.xfs]);
