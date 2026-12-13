@@ -20,6 +20,8 @@ const RED = '<color rgb="FFFF0000"/>', BLACK = '<color theme="1"/>';
 // 공고명 끝의 꼬리말(예: "//(고양시)")과 예비기초금액 10억 — 사용자 파일에서 그 칸의 색이 갈리는 기준 (스펙 §3.3)
 const tailTag = s => (String(s ?? "").match(/\/\/\s*\(([^)]*)\)\s*$/) || [])[1] ?? "";
 const BIG_BA = 1e9;
+// 사용자가 짝/홀 색을 아직 안 칠한 구간의 첫 번호. 이 번호부터는 기존 칸도 칠한다(사용자 결정 2026-12-13). 그 앞의 다른 색은 일부러 둔 것
+const BACKLOG_FROM = { K: 13800, L: 14931 };
 
 const dec = new TextDecoder(), enc = new TextEncoder();
 const ENT = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
@@ -171,12 +173,13 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   for (const d of data) { const key = pairKey(d.l, d.ag); if (pair.has(key)) pair.set(key, pair.get(key) + 1); }
   const paired = (l, ag) => pair.get(pairKey(l, ag)) >= 2;
 
-  // 새 행이 들어간 구간은 기존 칸도 새 건수의 크기로(사용자 결정 2026-12-13). 그 밖의 구간은 건드리지 않는다
+  // 새 행이 들어간 구간은 기존 칸도 새 건수의 크기로(사용자 결정 2026-12-13), 밀린 번호대는 채움도. 그 밖의 칸은 건드리지 않는다
   const edits = [];
   for (const d of data) for (const col of ["K", "L"]) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
-    if (v == null || !touched[col].has(rateBucket3(v))) continue;
-    const ns = styles.variant(c.s ?? 0, sizeOf(col, v), null, col === "L" && paired(d.l, d.ag) ? true : null);
+    if (v == null) continue;
+    const pt = touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null;
+    const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
 

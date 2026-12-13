@@ -125,7 +125,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
               <div style={{ fontWeight: 600, marginBottom: 4 }}>
                 새 행 {rep.added.toLocaleString()}건 · 글자 크기·색이 바뀌는 기존 칸 {rep.sheets.reduce((s, x) => s + x.bumped, 0).toLocaleString()}개 · 시트 {rep.sheets.filter(x => x.added).length}장
               </div>
-              {rep.sheets.map(x => <div key={x.name} style={{ color: C.txm }}>{x.name}: {x.skipped ? `건너뜀 — ${x.skipped}` : x.added ? `${x.firstRow}~${x.lastRow}행에 ${x.added}건, 같은 구간 기존 칸 ${x.bumped}개` : "새 행 없음"}</div>)}
+              {rep.sheets.map(x => <div key={x.name} style={{ color: C.txm }}>{x.name}: {x.skipped ? `건너뜀 — ${x.skipped}` : x.added ? `${x.firstRow}~${x.lastRow}행에 ${x.added}건, 바뀐 기존 칸 ${x.bumped}개` : "새 행 없음"}</div>)}
               <div style={{ color: C.txm, marginTop: 4 }}>받은 파일을 엑셀로 열어 확인한 뒤 쓰던 파일을 바꾸세요. 새 행은 맨 아래에 있습니다. 고른 파일은 바뀌지 않았습니다.</div>
               <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center" }}>
                 <button onClick={download} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }}>내려받기</button>

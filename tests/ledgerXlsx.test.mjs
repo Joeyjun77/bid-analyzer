@@ -147,6 +147,19 @@ test("새 행의 발주처·공고명·예비기초금액 칸 색은 본보기 �
   }
 });
 
+test("밀린 기존 사정율 칸(1등투찰율 13800번·발주처사정율 14931번부터)은 이어 쓸 때 짝/홀 색으로 칠하고, 그 앞은 그대로 둔다", async () => {
+  const late = [[13799, 100.4], [13800, 100.4], [14930, 99.3], [14931, 99.3]].map(([seq, v]) => ({ seq, pn: "R26BK0001" + seq, k: v + 0.0129, l: v + 0.0211, kXf: XF_YELLOW, lXf: XF_YELLOW, kPt: 14 }));
+  const src = makeFakeXlsx({ rows: [...BAND, ...BAND.map(r => ({ ...r, seq: r.seq + 4, pn: r.pn.replace("R26", "R25") })), ...late] });
+  const { bytes } = await appendLedgerRows(src, [led("R26BK00000011-000", { ar1_text: "101.3000 (1.3000)", ag: "한국전력공사" })]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name), o = readSheet(src, name), YELLOW = "FFFFFF00";
+    const got = [10, 11, 12, 13].map(r => [s.get(r).A.v, fillRgbOf(bytes, s.get(r).K.s), fillRgbOf(bytes, s.get(r).L.s)]);
+    assert.deepEqual(got, [[13799, YELLOW, YELLOW], [13800, BLUE, YELLOW], [14930, ORANGE, YELLOW], [14931, ORANGE, ORANGE]], name);
+    assert.deepEqual([ptOf(bytes, s.get(13).K.s), ptOf(bytes, s.get(13).L.s)], [14, 14], name + ": 새 행이 없는 구간의 글자 크기는 그대로");
+    for (const r of [2, 5, 10]) for (const c of ["K", "L"]) assert.equal(s.get(r)[c].s, o.get(r)[c].s, name + ": " + c + r);
+  }
+});
+
 test("없는 크기의 서식은 추가되고 개수 표기도 맞다", async () => {
   const before = styleCounts(base), after = styleCounts((await appendLedgerRows(base, [L])).bytes);
   assert.deepEqual([before.fonts, before.xfs], [3, 8]);
