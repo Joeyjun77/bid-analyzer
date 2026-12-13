@@ -1,4 +1,4 @@
-import { bucketDecimals, cellBucket, matrixLevel, MATRIX_RATIO_THRESHOLDS, buildMatrix, buildCompanyOverlay } from "../src/lib/participantMatrix.js";
+import { bucketDecimals, cellBucket, matrixLevel, MATRIX_RATIO_THRESHOLDS, buildMatrix, buildCompanyOverlay, nearWin } from "../src/lib/participantMatrix.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${JSON.stringify(got)} expect ${JSON.stringify(exp)}`); bad++; } };
@@ -89,6 +89,21 @@ eq(MATRIX_RATIO_THRESHOLDS.length, 7, 'thresholds 7 경계 (8단계)');
   eq(ov.get("A").adj_rate, 99.8611, 'overlay A adj_rate');
   eq(ov.get("B").bucketKey, "100.0000", 'overlay B bucketKey');
   eq(ov.has("C"), false, 'overlay C(null adj) 제외');
+}
+
+// nearWin — 한 건의 구간을 높은 순으로 놓고 1순위 구간 위·아래 k개
+{
+  const dist = { bucket: 0.01, cells: [
+    { pn_no: "A", bucket: 100.5, cnt: 1 }, { pn_no: "A", bucket: 100.1, cnt: 2 }, { pn_no: "A", bucket: 99.78, cnt: 4 },
+    { pn_no: "A", bucket: 99.77, cnt: 3, is_win: true }, { pn_no: "A", bucket: 99.76, cnt: 5 },
+    { pn_no: "A", bucket: 99.5, cnt: 1 }, { pn_no: "B", bucket: 99.9, cnt: 5 },
+  ] };
+  const r = nearWin(dist, "A", 1);
+  eq(r.total, 16, 'nearWin 참여 수(다른 건 제외)');
+  eq(JSON.stringify(r.rows.map(x => [x.rate, x.cnt])), JSON.stringify([[99.78, 4], [99.77, 3], [99.76, 5]]), 'nearWin 위 1·아래 1');
+  eq(r.winIndex, 1, 'nearWin 1순위 위치');
+  eq(nearWin(dist, "B", 2).winIndex, -1, 'nearWin 1순위 없는 건');
+  eq(nearWin(null, "A").total, 0, 'nearWin null 안전');
 }
 
 if (bad) { console.error(`\n${bad} test(s) FAILED`); process.exit(1); }

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useTransition } from "react";
 import { C } from "../lib/constants.js";
 import { INTENSITY_STYLE } from "../lib/g2bFrequency.js";
-import { buildMatrix, buildCompanyOverlay, matrixLevel } from "../lib/participantMatrix.js";
+import { buildMatrix, buildCompanyOverlay, matrixLevel, nearWin } from "../lib/participantMatrix.js";
 import { sbFetchParticipantDistribution, sbFetchParticipantCompanyTrace } from "../lib/supabase.js";
 
 // 참여업체 사정율 분포 — 공유축 매트릭스 모달. 발주처(canonical_ag) 최근 N건 × 사정율 버킷.
@@ -31,7 +31,9 @@ function odColor(od){
 
 export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
   const [bucket, setBucket] = useState(0.05);   // 기본 0.05 — 자동맞춤과 함께 분포 덩어리가 가장 또렷
-  const [view, setView] = useState("dot");   // "dot"=점표분포 / "matrix"=숫자
+  const [view, setView] = useState("near");  // "near"=1순위 주변 구간 목록(기본) / "matrix"=숫자 / "dot"=점표분포
+  const [nearPnno, setNearPnno] = useState(highlightPnno || "");
+  const fetchBucket = view === "near" ? 0.01 : bucket;   // 주변 목록은 저장된 가장 세밀한 단위(0.01). 업체별 4자리 원본(bid_participants)은 용량 정리로 비어 있음
   const [axisFit, setAxisFit] = useState(true);  // true=밀집 구간만(양 끝 희소 이상치 절단) / false=전체 범위
   const [dist, setDist] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -63,14 +65,14 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
   useEffect(() => {
     let alive = true;
     setLoading(true); setError(false);
-    sbFetchParticipantDistribution(ag, 30, bucket).then(d => {
+    sbFetchParticipantDistribution(ag, 30, fetchBucket).then(d => {
       if (!alive) return;
       if (!d) { setError(true); setDist(null); }
       else setDist(d);
       setLoading(false);
     });
     return () => { alive = false; };
-  }, [ag, bucket]);
+  }, [ag, fetchBucket]);
 
   // 경쟁사 trace 페치 — 검색어 제출 시
   useEffect(() => {
@@ -195,14 +197,14 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 700, color: C.gold, fontSize: 14 }}>
             참여업체 사정율 분포 — <span style={{ color: C.txt }}>{ag}</span>
-            {matrix && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>최근 {colCount}건 · 버킷 {bucket}</span>}
+            {matrix && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>최근 {colCount}건{view === "near" ? "" : ` · 버킷 ${bucket}`}</span>}
           </span>
           <button onClick={onClose} style={headerBtn}>닫기 ✕</button>
         </div>
 
         {/* 컨트롤바 */}
         <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 8, flexWrap: "wrap", fontSize: 12 }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
+          {view !== "near" && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             버킷 자리수
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
               {BUCKETS.map(b => (
@@ -212,18 +214,19 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                 </button>
               ))}
             </span>
-          </span>
+          </span>}
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             보기
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
-              {[{ v: "dot", label: "점표" }, { v: "matrix", label: "숫자" }].map(o => (
-                <button key={o.v} onClick={() => startTransition(() => setView(o.v))} title={o.v === "dot" ? "점 크기로 분포 — 모든 건 한눈에" : "버킷별 참여사 수 숫자"}
+              {[{ v: "near", label: "1순위 주변", tip: "한 건에서 1순위 구간 위·아래로 업체가 몇 곳씩 있었는지 숫자로" }, { v: "matrix", label: "숫자", tip: "버킷별 참여사 수 숫자" }, { v: "dot", label: "점표", tip: "점 크기로 분포 — 모든 건 한눈에" }].map(o => (
+                <button key={o.v} onClick={() => startTransition(() => setView(o.v))} title={o.tip}
                   style={{ padding: "3px 10px", fontSize: 11, border: "none", cursor: "pointer", background: view === o.v ? C.gold : C.bg3, color: view === o.v ? C.bg : C.txm, fontWeight: view === o.v ? 700 : 400 }}>
                   {o.label}
                 </button>
               ))}
             </span>
           </span>
+          {view !== "near" && <>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             축
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
@@ -274,10 +277,11 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           {search && <span style={{ color: searching ? C.txd : "#5dca96", fontSize: 11 }}>
             {searching ? "검색 중…" : `"${search}" ${overlay.size}건 매칭`}
           </span>}
+          </>}
         </div>
 
         {/* 축 자동맞춤 / 세밀 버킷 절단 안내 */}
-        {!loading && !error && truncated && (
+        {!loading && !error && truncated && view !== "near" && (
           <div style={{ fontSize: 11, color: "#e0b84a", background: "rgba(255,209,46,0.10)", border: "1px solid " + C.bdr, borderRadius: 5, padding: "5px 8px", marginBottom: 6 }}>
             {centerVal != null
               ? `사정율 중심 ${centerVal} ±${winVal} 구간만 표시(${hiddenRows.toLocaleString()}행 숨김). ★1순위는 항상 보존. 해제하면 전체. `
@@ -293,7 +297,49 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           {!loading && !error && matrix && colCount === 0 && (
             <div style={{ padding: 40, textAlign: "center", color: C.txd, fontSize: 13 }}>이 발주처의 참여업체 데이터가 없습니다.</div>
           )}
-          {!loading && !error && matrix && colCount > 0 && (
+          {!loading && !error && matrix && colCount > 0 && view === "near" && Number(dist.bucket) === 0.01 && (() => {
+            const normPn = (p) => String(p || "").replace(/-\d{2,3}$/, "");   // 차수 접미사 유무 차이 흡수(G2BSheetTab과 동일)
+            const col = matrix.columns.find(c => c.pn_no === nearPnno) || matrix.columns.find(c => normPn(c.pn_no) === normPn(nearPnno)) || matrix.columns[0];
+            const nw = nearWin(dist, col.pn_no, 10);
+            const td = { padding: "5px 18px", borderTop: "1px solid " + C.bdr, whiteSpace: "nowrap" };
+            return (
+              <div style={{ padding: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: C.txm, flexWrap: "wrap" }}>
+                  건
+                  <select value={col.pn_no} onChange={e => setNearPnno(e.target.value)}
+                    style={{ padding: "4px 8px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5, maxWidth: 520 }}>
+                    {matrix.columns.map(c => (
+                      <option key={c.pn_no} value={c.pn_no}>{c.od || "—"} · ★{c.win_rate != null ? Number(c.win_rate).toFixed(4) : "—"} · {c.pn || c.pn_no}</option>
+                    ))}
+                  </select>
+                  <span>참여 {nw.total.toLocaleString()}개사 · 1순위 {col.win_rate != null ? Number(col.win_rate).toFixed(4) : "—"} · 1순위 구간 위·아래 10칸 (높은 사정율이 위, 한 칸 = 0.01)</span>
+                </div>
+                <table style={{ borderCollapse: "collapse", fontSize: 15, margin: "0 auto", fontVariantNumeric: "tabular-nums" }}>
+                  <thead>
+                    <tr style={{ color: C.txd, fontSize: 11 }}>
+                      <th style={{ ...td, borderTop: "none", textAlign: "left" }}>위치</th>
+                      <th style={{ ...td, borderTop: "none", textAlign: "right" }}>업체 사정율 구간</th>
+                      <th style={{ ...td, borderTop: "none", textAlign: "right" }}>업체 수</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nw.rows.map((x, i) => {
+                      const off = nw.winIndex - i;   // 양수=1순위 구간보다 위
+                      return (
+                        <tr key={x.rate} style={{ background: x.win ? "#ffffff" : undefined }}>
+                          <td style={{ ...td, color: x.win ? "#8a6d00" : C.txd, fontSize: 12, fontWeight: x.win ? 800 : 400 }}>{x.win ? "★ 1순위 구간" : nw.winIndex < 0 ? "" : off > 0 ? `위 ${off}` : `아래 ${-off}`}</td>
+                          <td style={{ ...td, textAlign: "right", color: x.win ? "#8a6d00" : C.txt, fontWeight: x.win ? 800 : 500 }}>{x.rate.toFixed(2)}대</td>
+                          <td style={{ ...td, textAlign: "right", color: x.win ? "#8a6d00" : C.txm, fontWeight: x.win ? 800 : 400 }}>{x.cnt}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {nw.winIndex < 0 && <div style={{ textAlign: "center", color: C.txd, fontSize: 11, marginTop: 8 }}>이 건은 1순위 구간 표시가 없어 높은 사정율부터 보여 줍니다.</div>}
+              </div>
+            );
+          })()}
+          {!loading && !error && matrix && colCount > 0 && view !== "near" && (
             <table style={{ borderCollapse: "collapse", fontSize: 11, tableLayout: "fixed", width: "100%" }}>
               <colgroup>
                 <col style={{ width: 52 }} />
@@ -408,7 +454,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           </div>
         )}
         <div style={{ fontSize: 10, color: C.txd, marginTop: 8, lineHeight: 1.5 }}>
-          {RATE_CAVEAT} <span style={{ color: C.txm }}>세로=사정율 버킷(높을수록 위), 셀=그 버킷 참여사 수(몰릴수록 점이 크고 빨강 → 노랑 → 파랑 → 회색), ★=1순위 버킷. 80~120 범위만 표시.</span>
+          {RATE_CAVEAT} {view !== "near" && <span style={{ color: C.txm }}>세로=사정율 버킷(높을수록 위), 셀=그 버킷 참여사 수(몰릴수록 점이 크고 빨강 → 노랑 → 파랑 → 회색), ★=1순위 버킷. 80~120 범위만 표시.</span>}
         </div>
       </div>
     </div>

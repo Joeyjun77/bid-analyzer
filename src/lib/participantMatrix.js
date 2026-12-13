@@ -96,3 +96,21 @@ export function buildCompanyOverlay(trace, pBucket){
   }
   return m;
 }
+
+// 한 건의 사정율 구간(버킷)을 높은 순으로 놓고 1순위(★) 구간 위·아래 k개만 반환. 참여 0인 구간은 원래 없다.
+// 1순위 표시가 없으면 위에서부터 2k+1개(winIndex -1). total=그 건 참여 수 합.
+export function nearWin(dist, pnNo, k = 10){
+  const list = [];
+  let total = 0;
+  for (const c of (dist && dist.cells) || []){
+    if (!c || c.pn_no !== pnNo || c.bucket == null) continue;
+    const cnt = Number(c.cnt) || 0;
+    total += cnt;
+    list.push({ rate: Number(c.bucket), cnt, win: !!c.is_win });
+  }
+  list.sort((a, b) => b.rate - a.rate);
+  const wi = list.findIndex(x => x.win);
+  const from = wi < 0 ? 0 : Math.max(0, wi - k);
+  const to = wi < 0 ? 2 * k + 1 : wi + k + 1;
+  return { rows: list.slice(from, to), winIndex: wi < 0 ? -1 : wi - from, total };
+}
