@@ -187,6 +187,8 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
 
+  if (!fresh.length && !info.bumped) return { info, pns: [], notReady, notComputable, xml: null }; // 다시 맞출 칸이 이미 다 맞다
+
   // 새 행: 본보기 행의 행 속성과 칸 서식을 그대로 쓴다(사정율 두 칸의 크기·채움·글자색, 공고명·발주처·예비기초금액의 채움만 위 규칙대로)
   const tS = cellsOf(tmpl.row);
   const sAttr = (col, s = tS[col]?.s) => (s == null ? "" : ` s="${s}"`);
@@ -306,9 +308,11 @@ async function writeZip(b, zip, changed) {
 }
 
 // bytes: 사용자가 고른 xlsx(Uint8Array). ledgerRows: 대장 행(myLedger.js의 LedgerRow).
-// resizeFrom(선택): 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 다시 맞춘다.
+// resizeFrom: 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 다시 맞춘다. 안 주면 대장에서 앱으로 처음 들어온 행의 번호
+// — 그 앞은 기준 파일(손으로 맞춘 판)이라 두고, 그 뒤는 손으로 붙여 넣은 행이 섞여도 이어 쓸 때마다 맞춘다.
 // → { bytes(바뀐 것이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
-export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom } = {}) {
+const firstAppSeq = rows => rows.reduce((m, r) => (r.source === "myres" && r.seq_no != null && (m == null || r.seq_no < m) ? r.seq_no : m), null);
+export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom = firstAppSeq(ledgerRows) } = {}) {
   if (!bytes || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(NOT_XLSX); // 옛 xls·암호 걸린 파일은 zip이 아니다
   const zip = readZip(bytes);
   const text = name => { const en = zip.entries.find(x => x.name === name); return en ? unzipText(bytes, en) : null; };

@@ -340,3 +340,34 @@ test("다시 맞출 행이 없으면 파일을 그대로 돌려준다", async ()
   assert.equal((await appendLedgerRows(pasted, [], { resizeFrom: 99 })).bytes, pasted);
   assert.equal((await appendLedgerRows(pasted, [])).bytes, pasted);
 });
+
+test("다시 맞추기: 이미 맞춰진 파일은 그대로 돌려준다(두 번 눌러도 같은 결과)", async () => {
+  const once = await appendLedgerRows(pasted, [], { resizeFrom: 4 });
+  const twice = await appendLedgerRows(once.bytes, [], { resizeFrom: 4 });
+  assert.equal(twice.bytes, once.bytes);
+  assert.deepEqual(twice.report.sheets.map(x => x.bumped), [0, 0]);
+});
+
+// ── 이어 쓰기에 합친 다시 맞추기(2026-12-14): 묻지 않고, 대장에서 앱으로 처음 들어온 행의 번호부터 맞춘다
+const viaApp = (seq_no, pn_no) => led(pn_no, { seq_no, source: "myres" });
+const APP_ERA = [viaApp(4, "R26BK00000004-000"), viaApp(5, "R26BK00000005-000"), viaApp(6, "R26BK00000006-000")];
+
+test("이어 쓰기: 앱으로 처음 들어온 번호부터의 기존 행은 새 행을 넣으면서 크기·빨강도 함께 맞춘다", async () => {
+  const { bytes, report } = await appendLedgerRows(pasted, [...APP_ERA, viaApp(7, "R26BK00000009-000")]);
+  const s = readSheet(bytes, MAIN);
+  assert.equal(report.added, 1);
+  assert.equal(s.get(8).B.v != null || s.get(8).B.t != null, true, "새 행은 8행");
+  assert.deepEqual([2, 5, 6, 7].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 8, 9]);
+  assert.deepEqual([2, 5].map(r => fontColorOf(bytes, s.get(r).L.s)), ["FFFF0000", "FFFF0000"]);
+});
+
+test("이어 쓰기: 새 행이 없어도 앱 번호대의 크기가 안 맞으면 맞춘 파일을 돌려준다", async () => {
+  const { bytes, report } = await appendLedgerRows(pasted, APP_ERA);
+  assert.notEqual(bytes, pasted);
+  assert.deepEqual([report.added, report.sheets.map(x => x.bumped)], [0, [4, 4]]);
+});
+
+test("이어 쓰기: 대장에 기준 파일에서 온 행뿐이면 기존 행의 크기를 건드리지 않는다", async () => {
+  const seeded = PASTED.map(r => led(r.pn, { seq_no: r.seq, source: "seed_xlsx" }));
+  assert.equal((await appendLedgerRows(pasted, seeded)).bytes, pasted);
+});
