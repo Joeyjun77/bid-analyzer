@@ -104,7 +104,8 @@ const numOf = c => (c && c.raw != null && c.raw !== "" && (c.t == null || c.t ==
 const WANT = new Set(["A", "B", "C", "D", "G", "K", "L"]);
 
 // 돌려주는 값: { skipped } | { info, pns, notReady, notComputable, xml(바뀐 것이 없으면 null) }
-function appendToSheet(name, xml, sst, styles, ledgerRows) {
+// resizeFrom: 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 새 행처럼 다시 맞춘다(손으로 붙여 넣어 크기를 안 맞춘 행, 2026-12-14)
+function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const sd0 = xml.indexOf("<sheetData>"), sd1 = xml.indexOf("</sheetData>");
   if (sd0 < 0 || sd1 < 0) return { skipped: "자료 행이 없습니다" };
   const head = xml.slice(0, sd0 + 11), body = xml.slice(sd0 + 11, sd1), tail = xml.slice(sd1);
@@ -140,18 +141,20 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   }
   fresh.sort((a, b) => (a.r.od || "").localeCompare(b.r.od || "") || a.r.pn_no.localeCompare(b.r.pn_no));
   const info = { name, added: fresh.length, bumped: 0, firstRow: null, lastRow: null, skipped: null };
-  if (!fresh.length) return { info, pns: [], notReady, notComputable, xml: null };
+  const redo = resizeFrom == null ? [] : data.filter(d => d.seq >= resizeFrom);
+  if (!fresh.length && !redo.length) return { info, pns: [], notReady, notComputable, xml: null };
 
   const first = last.r + 1, lastNew = last.r + fresh.length;
   const overlap = rows.filter(x => x.r >= first && x.r <= lastNew); // 그 자리에 있던 빈 서식 행 — 걷어 내고 넣는다
   const merged = [...tail.matchAll(/<mergeCell ref="[A-Z]+(\d+)(?::[A-Z]+(\d+))?"/g)].some(m => +m[1] <= lastNew && +(m[2] || m[1]) >= first);
-  if (merged || overlap.some(x => x.inner.includes("<f"))) throw new Error(`'${name}' 시트: 새 행을 넣을 자리(${first}~${lastNew}행)에 수식 또는 병합 칸이 있습니다`);
+  if (fresh.length && (merged || overlap.some(x => x.inner.includes("<f")))) throw new Error(`'${name}' 시트: 새 행을 넣을 자리(${first}~${lastNew}행)에 수식 또는 병합 칸이 있습니다`);
 
   // 구간 건수 = 기존 자료 행 + 새 행
   const cnt = { K: new Map(), L: new Map() }, touched = { K: new Set(), L: new Set() };
   const inc = (col, v) => { const b = rateBucket3(v); cnt[col].set(b, (cnt[col].get(b) || 0) + 1); return b; };
   for (const d of data) { if (d.k != null) inc("K", d.k); inc("L", d.l); }
   for (const f of fresh) { touched.K.add(inc("K", f.k)); touched.L.add(inc("L", f.l)); }
+  for (const d of redo) touched.L.add(rateBucket3(d.l)); // 1등투찰율은 손으로 맞춰 둔 칸이라 건드리지 않는다
   const sizeOf = (col, v) => fontSizeFor(cnt[col].get(rateBucket3(v)));
 
   // 채움색: 칸마다 "같은 갈래"의 기존 칸에서 가장 많이 쓰인 채움을 고른다(본보기 행 하나의 색을 베끼면 어긋난다).
@@ -170,6 +173,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   // 글자색: 같은 구간에 같은 발주처가 2건 이상이면 발주처사정율을 빨강으로. 새 행이 낀 묶음만 본다
   const pair = new Map(), pairKey = (l, ag) => (ag ? rateBucket3(l) + "|" + ag : null);
   for (const f of fresh) { const key = pairKey(f.l, squash(f.r.ag)); if (key) pair.set(key, (pair.get(key) || 0) + 1); }
+  for (const d of redo) { const key = pairKey(d.l, d.ag); if (key && !pair.has(key)) pair.set(key, 0); }
   for (const d of data) { const key = pairKey(d.l, d.ag); if (pair.has(key)) pair.set(key, pair.get(key) + 1); }
   const paired = (l, ag) => pair.get(pairKey(l, ag)) >= 2;
 
@@ -178,7 +182,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   for (const d of data) for (const col of ["K", "L"]) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
     if (v == null) continue;
-    const pt = touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null;
+    const pt = touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
     const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
@@ -227,7 +231,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows) {
   for (const x of rows) if (!gone.has(x.r) && loose(after.get(x.r)?.xml ?? "") !== loose(x.xml)) fail(x.r + "행이 달라졌습니다");
   fresh.forEach((f, i) => { if (textOf(cellsOf(after.get(first + i) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail((first + i) + "행에 새 행이 없습니다"); });
 
-  info.firstRow = first; info.lastRow = lastNew;
+  if (fresh.length) { info.firstRow = first; info.lastRow = lastNew; }
   return { info, pns: fresh.map(f => f.r.pn_no), notReady, notComputable, xml: nh + nb + tail };
 }
 
@@ -302,8 +306,9 @@ async function writeZip(b, zip, changed) {
 }
 
 // bytes: 사용자가 고른 xlsx(Uint8Array). ledgerRows: 대장 행(myLedger.js의 LedgerRow).
-// → { bytes(새 행이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
-export async function appendLedgerRows(bytes, ledgerRows) {
+// resizeFrom(선택): 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 다시 맞춘다.
+// → { bytes(바뀐 것이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
+export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom } = {}) {
   if (!bytes || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(NOT_XLSX); // 옛 xls·암호 걸린 파일은 zip이 아니다
   const zip = readZip(bytes);
   const text = name => { const en = zip.entries.find(x => x.name === name); return en ? unzipText(bytes, en) : null; };
@@ -328,7 +333,7 @@ export async function appendLedgerRows(bytes, ledgerRows) {
       sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: "시트가 없습니다" });
       continue;
     }
-    const res = appendToSheet(name, xml, sst, styles, ledgerRows);
+    const res = appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom);
     if (res.skipped) {
       if (name === MAIN) throw new Error(`'기초자료' 시트: ${res.skipped}`);
       sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: res.skipped });

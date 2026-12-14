@@ -296,3 +296,47 @@ test("새 행 자리에 병합 칸이 있으면 거부", async () => {
 test("자료 행이 없는 파일은 거부", async () => {
   await assert.rejects(() => appendLedgerRows(makeFakeXlsx({ rows: [] }), [L]), /기초자료.*자료 행/);
 });
+
+// ── 다시 맞추기: 손으로 붙여 넣어 크기를 안 맞춘 기존 행(2026-12-14, 12/11판에 붙인 137행이 14pt 그대로였다)
+const PASTED = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4129, l: 100.4491, lPt: 8, ag: "경기도부천교육지원청" },
+  { seq: 2, pn: "R26BK00000002-000", k: 100.6708, l: 99.1001, lPt: 8, ag: "서울교통공사" },
+  { seq: 3, pn: "R26BK00000003-000", k: 99.9371, l: 99.1005, lPt: 8, ag: "서울교통공사" }, // 예전 행끼리의 짝 — 건드리지 않는다
+  { seq: 4, pn: "R26BK00000004-000", k: 99.5364, l: 100.4495, ag: "경기도부천교육지원청" }, // 붙여 넣은 행: 14pt 그대로
+  { seq: 5, pn: "R26BK00000005-000", k: 99.5369, l: 98.2, ag: "경기도 고양시" }, // 붙여 넣은 행: 1건짜리 구간
+  { seq: 6, pn: "R26BK00000006-000", k: 99.7361, l: 100.4493, ag: "경기도 시흥시" }, // 붙여 넣은 행: 같은 구간, 다른 발주처
+];
+const pasted = makeFakeXlsx({ rows: PASTED });
+
+test("다시 맞추기: 그 번호부터의 기존 행은 발주처사정율 크기를 건수대로, 같은 구간의 예전 칸도 함께", async () => {
+  const { bytes, report } = await appendLedgerRows(pasted, [], { resizeFrom: 4 });
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name), o = readSheet(pasted, name);
+    assert.deepEqual([2, 5, 6, 7].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 8, 9], name + ": 100.449 구간 3건 → 9pt(예전 칸 포함), 98.200 구간 1건 → 8pt");
+    for (const r of [3, 4]) assert.equal(s.get(r).L.s, o.get(r).L.s, name + ": 그 번호 앞의 다른 구간 " + r + "행");
+    for (const r of [2, 3, 4, 5, 6, 7]) assert.equal(s.get(r).K.s, o.get(r).K.s, name + ": 1등투찰율 칸은 그대로 " + r + "행");
+    assert.equal(s.size, o.size, name + ": 행 수 그대로");
+  }
+  assert.deepEqual([report.added, report.sheets.map(x => [x.added, x.bumped, x.firstRow])], [0, [[0, 4, null], [0, 4, null]]]); // L2·L5·L6·L7
+});
+
+test("다시 맞추기: 그 번호부터의 행이 낀 같은 발주처·같은 구간 묶음은 빨강, 예전 행끼리의 묶음은 그대로", async () => {
+  const { bytes } = await appendLedgerRows(pasted, [], { resizeFrom: 4 });
+  const s = readSheet(bytes, MAIN);
+  assert.deepEqual([2, 5].map(r => fontColorOf(bytes, s.get(r).L.s)), ["FFFF0000", "FFFF0000"]);
+  assert.deepEqual([3, 4, 6, 7].map(r => fontColorOf(bytes, s.get(r).L.s)), ["theme1", "theme1", "theme1", "theme1"]);
+});
+
+test("다시 맞추기만 할 때는 밀린 번호대의 채움색을 바꾸지 않는다", async () => {
+  const late = [[14931, 99.3], [14932, 99.3]].map(([seq, v]) => ({ seq, pn: "R26BK0001" + seq, k: v + 0.0129, l: v + 0.0211, kXf: XF_YELLOW, lXf: XF_YELLOW }));
+  const src = makeFakeXlsx({ rows: [...BAND, ...BAND.map(r => ({ ...r, seq: r.seq + 4, pn: r.pn.replace("R26", "R25") })), ...late] });
+  const { bytes } = await appendLedgerRows(src, [], { resizeFrom: 14932 });
+  const s = readSheet(bytes, MAIN), o = readSheet(src, MAIN);
+  assert.deepEqual([10, 11].map(r => [ptOf(bytes, s.get(r).L.s), fillRgbOf(bytes, s.get(r).L.s)]), [[8, "FFFFFF00"], [8, "FFFFFF00"]], "크기만 2건 → 8pt, 노랑은 그대로");
+  for (const r of [10, 11]) assert.equal(s.get(r).K.s, o.get(r).K.s, "K" + r);
+});
+
+test("다시 맞출 행이 없으면 파일을 그대로 돌려준다", async () => {
+  assert.equal((await appendLedgerRows(pasted, [], { resizeFrom: 99 })).bytes, pasted);
+  assert.equal((await appendLedgerRows(pasted, [])).bytes, pasted);
+});
