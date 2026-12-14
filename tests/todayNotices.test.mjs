@@ -47,7 +47,7 @@ eq(rAuto.amountEstimated, true, "자동 예측만 있으면 추정"); near(rAuto
 eq(r1.group, "target", "고양 키워드 → 관내"); eq(r1.status, STATUS.PRED_FILE, "상태 예측(엑셀)");
 eq(r1.p50, 224, "예상 참가자수"); eq(r1.closeAt, "2026-10-23 10:00:00+00", "마감일시 보존");
 const r2 = rows.find(r => r.key === "n:2");
-eq(r2.predId, null, "성남은 예측 없음"); eq(r2.group, "general", "AT_BA grain p50은 소경쟁 판정 제외"); eq(r2.status, STATUS.BID, "participated → 투찰 기록");
+eq(r2.predId, null, "성남은 예측 없음"); eq(r2.group, "general", "성남은 키워드 밖 → 일반"); eq(r2.status, STATUS.BID, "participated → 투찰 기록");
 const r3 = rows.find(r => r.key === "n:3");
 eq(r3.predId, null, "pn_no null 공고는 pn_no null 예측과 합치지 않음"); eq(r3.status, STATUS.NONE, "예측 없음");
 const r600 = rows.find(r => r.key === "p:600");
@@ -57,8 +57,15 @@ eq(rows.some(r => r.key === "p:601"), false, "matched 예측은 제외");
 eq(rows.some(r => r.key === "p:501"), false, "같은 공고의 후보였던 -001은 단독 행으로 남지 않음");
 eq(rows.some(r => r.key === "p:18102"), false, "자동 예측은 단독 행이 되지 않음");
 
+// 다른 시·군 관내 공고는 참가 수가 적어도 자사 자격 밖 → 일반 (2026-12-14: 2024~ 5,923건 중 자사 투찰 0건)
+{
+  const other = buildTodayRows({ notices: [{ id: 9, pn_no: "R26BK01800000", pn: "의정부 가로등 보수 전기공사", ag: "경기도 의정부시", at: "지자체", ep: "50000000", ba: null, od: "2026-10-24 11:00:00+00", bid_close_dt: "2026-10-24 10:00:00+00", participated: false, prediction_id: null }],
+    predictions: [], keywords: ["고양"], pcOf: () => ({ p50: 64, grain: "AG_BA" }), nowIso: NOW })[0];
+  eq(other.group, "general", "키워드 밖이면 예상 참가 64곳이어도 일반"); eq(other.p50, 64, "예상 참가자수는 그대로 표시용으로 남김");
+}
+
 // filterRows
-eq(filterRows(rows, "target", false).map(r => r.key).join(","), "n:1,n:3", "기본 필터: 관내·소경쟁, 마감·개찰 지난 것 제외");
+eq(filterRows(rows, "target", false).map(r => r.key).join(","), "n:1,n:3", "기본 필터: 관내, 마감·개찰 지난 것 제외");
 eq(filterRows(rows, "all", false).length, 5, "전체: 마감된 n:4만 제외(n:2는 마감 전 투찰 기록)");
 eq(filterRows(rows, "all", true).length, 6, "마감 포함");
 
@@ -113,7 +120,7 @@ eq(statusOf({ openAt: "2026-10-21 11:00:00+00", closeAt: "2026-10-21 10:00:00+00
 eq(statusOf({ openAt: "2026-10-23 11:00:00+00", closeAt: "2026-10-22 08:00:00+00", participated: true }, NOW), STATUS.CLOSED, "마감 지남 > 투찰 기록");
 eq(statusOf({ openAt: "2026-10-23", closeAt: null, predId: 7, source: "g2b_auto" }, NOW), STATUS.PRED_AUTO, "자동 예측");
 
-// countTodayActions — 오늘의 공고 탭 배지: 기본 화면(관내·소경쟁, 개찰 예정, 전기) 중 예측 없음
+// countTodayActions — 오늘의 공고 탭 배지: 기본 화면(관내, 개찰 예정, 전기) 중 예측 없음
 {
   const A = (o) => ({ group: "target", status: STATUS.NONE, trades: ["elec"], ...o });
   const rows = [A({}), A({}), A({ status: STATUS.PRED_FILE }), A({ group: "general" }), A({ status: STATUS.CLOSED }), A({ trades: ["comm"] })];

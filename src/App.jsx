@@ -900,7 +900,7 @@ export default function App(){
   const g2bRecs=useMemo(()=>mergeAutoRows(recs,g2bAuto),[recs,g2bAuto]);
   // 개찰 판정(✓/✗)은 매칭된 낙찰 기록의 실제 1위 금액·하한가로 — 서버 rec_1st_possible과 같은 정의(bidVerdict)
   const recById=useMemo(()=>new Map(recs.map(r=>[r.id,r])),[recs]);
-  // 오늘의 공고 배지 = 탭 기본 화면(관내·소경쟁·개찰 예정·전기) 중 예측 없는 공고 수. NoticesTab과 같은 입력으로 계산
+  // 오늘의 공고 배지 = 탭 기본 화면(관내·개찰 예정·전기) 중 예측 없는 공고 수. NoticesTab과 같은 입력으로 계산
   const todayBadge=useMemo(()=>{const nowIso=new Date().toISOString();const today=new Date().toLocaleDateString("sv-SE");
     const pcOf=({at,ag,amount})=>pcDistMap&&at&&amount?resolvePcDist(pcDistMap,{at,canonicalAg:normalizeAgencyName(ag),ba:amount}):null;
     return countTodayActions(buildTodayRows({notices,predictions,keywords:loadKeywords(),pcOf,nowIso,today}))},[notices,predictions,pcDistMap,tab]); // tab: 키워드는 성과 탭에서 바뀌고 localStorage라 탭 이동 때 다시 읽는다

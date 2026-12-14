@@ -68,7 +68,7 @@ export default function NoticesTab({
   return (
     <div style={{ padding: "16px 20px", boxSizing: "border-box", maxWidth: "100%" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginBottom: 12 }}>
-        {[["관내·소경쟁 예정", targetUpcoming.length + "건", C.gold], ["오늘 마감", dueToday + "건", dueToday ? RED : C.txm], ["예측 없음", noPred + "건", noPred ? YEL : C.txm]].map(([l, v, c]) => (
+        {[["관내 예정", targetUpcoming.length + "건", C.gold], ["오늘 마감", dueToday + "건", dueToday ? RED : C.txm], ["예측 없음", noPred + "건", noPred ? YEL : C.txm]].map(([l, v, c]) => (
           <div key={l} style={{ background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8, padding: "10px 12px", textAlign: "center" }}>
             <div style={{ fontSize: 10, color: C.txd, marginBottom: 3 }}>{l}</div>
             <div style={{ fontSize: 18, fontWeight: 600, color: c }}>{v}</div>
@@ -76,7 +76,7 @@ export default function NoticesTab({
         ))}
       </div>
       <div style={{ display: "flex", gap: 6, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <button onClick={() => setNoticeFilter("target")} style={btn(view === "target", C.gold)}>관내·소경쟁 ({targetUpcoming.length})</button>
+        <button onClick={() => setNoticeFilter("target")} style={btn(view === "target", C.gold)}>관내 ({targetUpcoming.length})</button>
         <button onClick={() => setNoticeFilter("all")} title="경기 지역·자격 키워드 공고 중 (서버 필터)" style={btn(view === "all", BLUE)}>전체 예정 ({filterRows(rows, "all", false, trades).length})</button>
         <button onClick={() => setIncludeDone(v => !v)} style={btn(includeDone, C.txm)}>마감·개찰 지난 것 포함</button>
         <span style={{ fontSize: 10, color: C.txd, marginLeft: 6 }}>업종</span>
@@ -86,7 +86,7 @@ export default function NoticesTab({
         <span style={{ flex: 1 }} />
         <input ref={fileRef} type="file" accept=".xls,.xlsx" multiple style={{ display: "none" }} onChange={e => { if (e.target.files?.length) loadPredFiles(e.target.files); e.target.value = ""; }} />
         <button onClick={() => fileRef.current?.click()} style={btn(true, GREEN)}>입찰서류함 엑셀 업로드</button>
-        <span style={{ fontSize: 10, color: C.txd }}>키워드 "{keywords.join(", ")}" · 참가자 300개사 미만 · 마감 임박순{hiddenByTrade > 0 ? ` · 다른 업종·미분류 ${hiddenByTrade}건 숨김` : ""}</span>
+        <span style={{ fontSize: 10, color: C.txd }}>관내 = 발주처·공고명에 "{keywords.join(", ")}" 포함 · 마감 임박순{hiddenByTrade > 0 ? ` · 다른 업종·미분류 ${hiddenByTrade}건 숨김` : ""}</span>
       </div>
       <div style={{ border: "1px solid " + C.bdr, borderRadius: 8, overflowX: "auto", maxWidth: "100%" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1100 }}>
@@ -111,7 +111,7 @@ export default function NoticesTab({
               return (
                 <tr key={r.key} style={{ borderBottom: "1px solid " + C.bdr + "55", opacity: done ? 0.55 : 1, borderLeft: "3px solid " + (urgent ? RED : soon ? YEL : "transparent") }}
                   onMouseEnter={e => e.currentTarget.style.background = C.bg3} onMouseLeave={e => e.currentTarget.style.background = ""}>
-                  <td style={td({})}><span style={badge(r.group === "target" ? C.gold : C.txd)}>{r.group === "target" ? "관내·소경쟁" : "일반"}</span></td>
+                  <td style={td({})}><span style={badge(r.group === "target" ? C.gold : C.txd)}>{r.group === "target" ? "관내" : "일반"}</span></td>
                   <td style={td({ ...mono, textAlign: "left", color: dtColor, fontWeight: urgent || soon ? 700 : 400 })} title={r.closeAt ? "투찰 마감 " + r.closeAt + "\n개찰 " + (r.openAt || "—") : "마감일시 없음(엑셀 업로드 예측) — 개찰일 " + (r.openAt || "—")}>
                     {r.closeAt ? fmtDt(r.closeAt) : "개찰 " + fmtDay(r.openAt)}
                   </td>

@@ -1,7 +1,7 @@
 // 오늘의 공고 — 공고(bid_notices)와 예측(bid_predictions)을 공고번호로 합쳐 작업 목록 행을 만든다. 순수 함수.
 // 통합 키 = 공고번호에서 차수 접미사(-NNN) 제거. 선택 규칙 = file_upload > 그 외, 같은 출처는 개찰일 일치 > created_at desc > id desc.
 // 스펙: docs/superpowers/specs/2026-10-22-bid-ops-funnel-redesign-design.md §6.2·§10
-import { isEligible, isSmallField } from "./eligibility.js";
+import { isEligible } from "./eligibility.js";
 
 export const STATUS = { OPENED: "opened", CLOSED: "closed", BID: "bid", PRED_FILE: "pred_file", PRED_AUTO: "pred_auto", NONE: "none" };
 
@@ -59,8 +59,8 @@ export function buildTodayRows({ notices, predictions, keywords, pcOf, nowIso, t
   const decorate = (row) => {
     const d = pcOf && row.at && row.amount ? pcOf({ at: row.at, ag: row.ag, amount: row.amount }) : null;
     row.p50 = d?.p50 ?? null; row.grain = d?.grain ?? null;
-    const small = row.p50 != null && row.grain !== "AT_BA" && isSmallField(row.p50);
-    row.group = isEligible({ ag: row.ag, pn: row.pn }, keywords) || small ? "target" : "general";
+    // 키워드만 본다 — 참가 수가 적은 다른 시·군 공고는 그 지역 관내 제한이라 자사 자격 밖(2024~ 5,923건 중 투찰 0건, 2026-12-14).
+    row.group = isEligible({ ag: row.ag, pn: row.pn }, keywords) ? "target" : "general";
     row.status = statusOf(row, nowIso);
     row.sortAt = ts(row.closeAt) ?? ts(row.openAt);
     return row;
@@ -105,7 +105,7 @@ export function filterRows(rows, view, includeDone, trades) {
     (!trades || r.trades == null || hasUserSignal(r) || r.trades.some(t => trades.includes(t))));
 }
 
-// 오늘의 공고 탭 배지 = 기본 화면(관내·소경쟁·개찰 예정·전기) 중 예측이 없는 공고 수 — 할 일 수.
+// 오늘의 공고 탭 배지 = 기본 화면(관내·개찰 예정·전기) 중 예측이 없는 공고 수 — 할 일 수.
 export function countTodayActions(rows) {
   return filterRows(rows, "target", false, ["elec"]).filter(r => r.status === STATUS.NONE).length;
 }
