@@ -200,10 +200,23 @@ async (page) => {
 select (select count(*) from my_bid_ledger) ledger_n, (select max(od_date) from my_bid_ledger) ledger_max_od,
  (select count(*) from my_bid_ledger l where od_date >= '<FROM>' and not exists (select 1 from bid_details d where d.pn_no=l.pn_no)) no_details,
  (select count(*) from bid_predictions where source='file_upload' and match_status='pending' and open_date >= current_date) pending_future,
- (select count(bid1st_v2_adj) from bid_predictions where source='file_upload' and match_status='pending' and open_date >= current_date) pending_with_main,
- (select count(*) from bid_predictions where source='file_upload' and match_status='pending' and open_date < current_date) pending_past;
+ (select count(bid1st_v2_adj) from bid_predictions where source='file_upload' and match_status='pending' and open_date >= current_date) pending_with_main;
 ```
 `no_details`는 0, `pending_future`와 `pending_with_main`은 같아야 한다.
+
+개찰이 지났는데 결과가 안 붙은 예측은 이유별로 나눠 센다(합계만 보면 수백 건이라 고장처럼 보인다):
+```sql
+select case
+  when p.pn ~ '[\(\[]\s*취소\s*[\)\]]' or coalesce(p.is_cancelled,false) then '1_취소 공고'
+  when exists (select 1 from bid_predictions u where u.source='file_upload' and u.match_status='matched' and u.id<>p.id
+               and regexp_replace(u.pn_no,'-\d{1,3}$','') = regexp_replace(p.pn_no,'-\d{1,3}$','')) then '2_재공고 중복(다른 차수에 결과 붙음)'
+  when p.open_date >= current_date - 7 then '3_최근 7일(결과 대기)'
+  else '4_결과 미공개·기타' end reason, count(*) n
+from bid_predictions p
+where p.source='file_upload' and p.match_status='pending' and p.open_date < current_date
+group by 1 order by 1;
+```
+1·2는 결과가 나올 수 없는 정상이다. 3은 다음 수집에서 줄어야 한다. 4는 사립·민간 직찰, 철도·공기업 자체 입찰, 한전 수의계약처럼 낙찰 결과가 공개 수집되지 않는 공고다(12/15 기준 1=316·2=37·3=16·4=72, 4는 천천히 는다). **4가 한 번에 수십 건 늘면** 결과 수집이 빠진 것이니 4번 단계 기간을 다시 확인한다.
 
 ## 7. 정리
 ```bash
