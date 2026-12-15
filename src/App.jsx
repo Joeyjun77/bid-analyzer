@@ -765,10 +765,10 @@ export default function App(){
         await sbUpdateStrategyOutcomes(since);
       }catch(e){console.warn("strategy outcome 백필 실패:",e.message)}}
       // Phase 5.2: 신규 예측에 대해 자동 scoring
-      const newPreds=matched>0?await sbFetchPredictions():preds; // 신규 예측 전부 snapshot UPSERT (옛 scoringMap 필터는 항상 비어 동작 동일)
+      const newPreds=matched>0?await sbFetchPredictions():preds; // 이름과 달리 예측 전부 (완료 문구의 건수로도 쓰임)
       if(newPreds.length>0){
-        // ★ v7 a-R2: 신규 예측에 대해 snapshot 기록 (UPSERT, 실패는 경고만)
-        try{await sbRecordSnapshots(newPreds.map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
+        // ★ v7 a-R2: 결과가 아직 없는 예측만 snapshot 기록 — 결과 나온 예측의 "예측 당시 값"을 덮지 않는다 (UPSERT, 실패는 경고만)
+        try{await sbRecordSnapshots(newPreds.filter(p=>p.match_status==="pending").map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
       }
       if(matched>0){const updPreds=await sbFetchPredictions();setPredictions(updPreds);setMsg({type:"ok",text:`업로드 완료 · ${matched}건 예측 자동 매칭 · 신규 ${newPreds.length}건`})}
       else{setPredictions(preds);if(!logs.some(l=>l.type==="err"))setMsg({type:"ok",text:`업로드 완료 · 신규 ${newPreds.length}건`})}
@@ -821,10 +821,10 @@ export default function App(){
       const shown=totalResults.filter(r=>!protectedKeys.has(r.dedup_key));
       setPredResults(prev=>{const dkSet=new Set(shown.map(r=>r.dedup_key));const kept=prev.filter(p=>!dkSet.has(p.dedup_key));return[...kept,...shown]});
       const preds=await sbFetchPredictions();setPredictions(preds);
-      const newPreds=preds; // 신규 예측 전부 snapshot UPSERT
+      const newPreds=preds; // 이름과 달리 예측 전부
       if(newPreds.length>0){
-        // ★ v7 a-R2: 신규 예측에 대해 snapshot 기록 (UPSERT, 실패는 경고만)
-        try{await sbRecordSnapshots(newPreds.map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
+        // ★ v7 a-R2: 결과가 아직 없는 예측만 snapshot 기록 — 결과 나온 예측의 "예측 당시 값"을 덮지 않는다 (UPSERT, 실패는 경고만)
+        try{await sbRecordSnapshots(newPreds.filter(p=>p.match_status==="pending").map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
       }
     }
     const summary=files.length===1?logs[0]?.ok?`${totalResults.length}건 예측 완료 · DB 저장`:logs[0]?.msg
