@@ -1,4 +1,4 @@
-import { sumAValue, computeSheet, classifyTrade, parseOpengCorpInfo, sheetStatus, pickOrd } from "../supabase/functions/fn-collect-g2b-sheet/calc.js";
+import { sumAValue, computeSheet, classifyTrade, parseOpengCorpInfo, sheetStatus, pickOrd, orderCandidates } from "../supabase/functions/fn-collect-g2b-sheet/calc.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${got} expect ${exp}`); bad++; } };
@@ -56,6 +56,11 @@ eq(sheetStatus({ missing: ["api_error"], attempts: 3, od: "2026-09-01", today: T
 // pickOrd — 같은 공고의 여러 차수 중 요청 차수, 없으면 최대 차수
 const its = [{ bidNtceNo: "R1", bidNtceOrd: "000", v: 0 }, { bidNtceNo: "R1", bidNtceOrd: "002", v: 2 }, { bidNtceNo: "R1", bidNtceOrd: "001", v: 1 }];
 eq(pickOrd(its, "001").v, 1, "요청 차수"); eq(pickOrd(its, "009").v, 2, "없으면 최대 차수"); eq(pickOrd([], "000"), null, "빈 목록");
+// orderCandidates — 새 공고(attempts 0) 먼저, 재시도 행은 withRetry일 때만 뒤에. 각 묶음 안은 원래 순서(개찰일 오래된 순) 유지 (2026-12-15)
+const cs = [{ n: "r1", attempts: 1 }, { n: "a", attempts: 0 }, { n: "r2", attempts: 2 }, { n: "b" }, { n: "c", attempts: null }];
+eq(orderCandidates(cs, true).map((c) => c.n).join(","), "a,b,c,r1,r2", "07:00 — 새 공고 먼저, 재시도 뒤");
+eq(orderCandidates(cs, false).map((c) => c.n).join(","), "a,b,c", "13:10·21:10 — 재시도 빼기");
+eq(orderCandidates([], true).length, 0, "빈 후보");
 
 console.log(bad === 0 ? "OK g2bSheetCalc" : `FAIL ${bad}`);
 process.exit(bad === 0 ? 0 : 1);

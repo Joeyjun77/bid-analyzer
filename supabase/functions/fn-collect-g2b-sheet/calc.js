@@ -52,6 +52,13 @@ export function sheetStatus({ missing, attempts, od, today }) {
   return stale && !missing.includes("api_error") ? "gave_up" : "pending";
 }
 
+// 처리 순서: 새 공고(attempts 0) 먼저, 재시도 행은 withRetry일 때만 뒤에(하루 한 번 07:05 실행).
+// 후보는 개찰일 오래된 순이라 재시도 행이 앞에 몰려, 느린 날·150회 실행이 재시도만 하다 끝나던 문제(2026-12-15). 묶음 안 순서는 유지.
+export function orderCandidates(cands, withRetry) {
+  const isRetry = (c) => Number(c.attempts) > 0;
+  return [...cands.filter((c) => !isRetry(c)), ...(withRetry ? cands.filter(isRetry) : [])];
+}
+
 // 같은 공고의 여러 차수 중 요청 차수, 없으면 최대 차수(정정공고 값이 섞이지 않게)
 export function pickOrd(items, ord) {
   if (!items || !items.length) return null;

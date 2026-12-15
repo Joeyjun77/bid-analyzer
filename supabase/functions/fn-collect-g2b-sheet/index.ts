@@ -1,10 +1,10 @@
-// fn-collect-g2b-sheet v5 (2026-10-23)
+// fn-collect-g2b-sheet v6 (2026-12-15: 새 공고 먼저·retry=false·후보 조회 1회 재시도) / v5 (2026-10-23)
 // G2B 양식 자동 수집 1차 — 나라장터 경기 전기공사업 개찰 공고를 g2b_auto_sheet에만 계산·저장한다.
 // bid_records·bid_predictions에는 쓰지 않는다(예측 엔진 격리). 스펙: docs/superpowers/specs/2026-10-23-g2b-auto-collect-design.md
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { buildUrl, fetchG2B, kstNow } from './_shared/g2b.ts';
 import { getApiKey, incrementApiCall, rpc, supaEnv } from './_shared/db.ts';
-import { sumAValue, computeSheet, classifyTrade, parseOpengCorpInfo, sheetStatus, pickOrd } from './calc.js';
+import { sumAValue, computeSheet, classifyTrade, parseOpengCorpInfo, sheetStatus, pickOrd, orderCandidates } from './calc.js';
 
 const PUB = { key: 'prod_bid_public', service: 'BidPublicInfoService' };
 const SCS = { key: 'prod_scsbid_info', service: 'ScsbidInfoService' };
@@ -12,7 +12,7 @@ const TIME_BUDGET_MS = 100_000; // edge function 실행 한도(150s) 전에 멈�
 const FLUSH_EVERY = 25;         // 결과를 이 건수마다 저장 — 강제 종료돼도 진행이 남는다
 const DAILY_DAYS = 14;          // daily 창: 최근 14일(재료 부족 공고 재시도 기간)
 
-interface Body { mode?: 'daily' | 'backfill'; max_calls?: number; dry_run?: boolean; reserve?: number }
+interface Body { mode?: 'daily' | 'backfill'; max_calls?: number; dry_run?: boolean; reserve?: number; retry?: boolean } // retry=false: 재시도 행 빼고 새 공고만
 type Cand = Record<string, any>;
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10); // kstNow()는 +9h 이동된 Date라 KST 날짜가 나온다
@@ -241,8 +241,12 @@ Deno.serve(async (req: Request) => {
   try {
     await b.open(PUB); await b.open(SCS);
     if (b.max > 0 && mode === 'daily') {
-      const cands = await rpc<Cand[]>('g2b_auto_candidates', { p_mode: 'daily', p_from: addDays(today, -DAILY_DAYS), p_to: today, p_limit: 1000 });
-      out.candidates = cands.length;
+      const args = { p_mode: 'daily', p_from: addDays(today, -DAILY_DAYS), p_to: today, p_limit: 1000 };
+      // 12/15 07:00 공고 수집과 동시에 돌다 8초 제한에 걸려 0건 — 한 번만 5초 뒤 다시
+      const all = await rpc<Cand[]>('g2b_auto_candidates', args)
+        .catch(async (e) => { out.errors.push(`retry: ${String(e).slice(0, 120)}`); await new Promise((r) => setTimeout(r, 5000)); return rpc<Cand[]>('g2b_auto_candidates', args); });
+      const cands = orderCandidates(all, body.retry !== false);
+      Object.assign(out, { candidates: all.length, queued: cands.length, retries_skipped: all.length - cands.length });
       await runCandidates(cands, b, today, out);
     }
     if (b.max > 0 && mode === 'backfill') await backfill(b, today, out);
