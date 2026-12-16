@@ -42,6 +42,8 @@ function openStyles(xml) {
   const fonts = fm[2].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
   const xfs = xm[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
   const n0 = [fonts.length, xfs.length], cache = new Map();
+  const fmtCode = Object.fromEntries([...xml.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)].map(m => [m[1], m[2]]));
+  const COMMA_BUILTIN = new Set([3, 4, 37, 38, 39, 40, 41, 42, 43, 44]); // 엑셀 기본 숫자 형식 중 천 단위 쉼표가 있는 것
   // 글꼴의 하위 항목 하나를 바꾸거나 넣는다(글꼴 안 항목은 순서가 자유롭다)
   const setChild = (font, tag, child) => {
     const re = new RegExp(`<${tag}\\b[^>]*/>`);
@@ -52,11 +54,14 @@ function openStyles(xml) {
   const xfAt = s => { const xf = xfs[s]; if (!xf) throw new Error("서식 번호 " + s + "가 서식 표에 없습니다"); return xf; };
   return {
     fillOf: s => +(attr(xfAt(s), "fillId") ?? 0),
+    // 천 단위 쉼표가 있는 숫자 형식이면 그 번호, 아니면 null
+    commaFmt: s => { const id = +(attr(xfAt(s), "numFmtId") ?? 0); return COMMA_BUILTIN.has(id) || (fmtCode[id] ?? "").includes(",") ? id : null; },
     // 글자 크기·글자색·채움을 뺀 서식 모양(숫자 형식·글꼴 이름·테두리·정렬 등). 같은 모양이면 같은 칸 서식으로 본다
     shapeOf: s => { const xf = xfAt(s); return xf.replace(/\s(fontId|fillId|applyFill)="[^"]*"/g, "") + (fonts[+(attr(xf, "fontId") ?? 0)] ?? "").replace(/<(sz|color)\b[^>]*\/>/g, ""); },
-    // base 서식에서 글자 크기(pt, null이면 그대로), 채움(fillId, null이면 그대로), 글자색(red: true 빨강 · false 빨강이면 검정으로 · null 그대로)만 바꾼 서식 번호
-    variant(base, pt, fillId = null, red = null) {
-      const key = base + ":" + pt + ":" + fillId + ":" + red;
+    // base 서식에서 글자 크기(pt, null이면 그대로), 채움(fillId, null이면 그대로), 글자색(red: true 빨강 · false 빨강이면 검정으로 · null 그대로),
+    // 숫자 형식(numFmt, null이면 그대로)만 바꾼 서식 번호
+    variant(base, pt, fillId = null, red = null, numFmt = null) {
+      const key = base + ":" + pt + ":" + fillId + ":" + red + ":" + numFmt;
       if (cache.has(key)) return cache.get(key);
       const xf = xfAt(base), font0 = fonts[+(attr(xf, "fontId") ?? 0)] ?? "<font/>";
       let font = font0, want = xf;
@@ -70,6 +75,7 @@ function openStyles(xml) {
         want = setAttr(want, "fontId", fi);
       }
       if (fillId != null && fillId !== +(attr(xf, "fillId") ?? 0)) want = setAttr(setAttr(want, "fillId", fillId), "applyFill", 1);
+      if (numFmt != null && numFmt !== +(attr(xf, "numFmtId") ?? 0)) want = setAttr(setAttr(want, "numFmtId", numFmt), "applyNumberFormat", 1);
       let res = base;
       if (want !== xf) { res = xfs.indexOf(want); if (res < 0) res = xfs.push(want) - 1; }
       cache.set(key, res);
@@ -182,6 +188,13 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   for (const d of data) { const key = pairKey(d.l, d.ag); if (pair.has(key)) pair.set(key, pair.get(key) + 1); }
   const paired = (l, ag) => pair.get(pairKey(l, ag)) >= 2;
 
+  // 예비기초금액: 천 단위 쉼표 형식은 그 시트에서 가장 많이 쓰인 것(없으면 #,##0). 앱이 넣은 152행이 쉼표 없는 '일반'이라
+  // 최근 행 다수결이 그것을 되풀이했다(2026-12-16). 10억 이상인데 색이 없는 칸은 그 파일의 10억 색(사용자 파일은 초록)
+  const commaVotes = new Map();
+  for (const d of data) { const f = d.cs.G && styles.commaFmt(d.cs.G.s ?? 0); if (f != null) commaVotes.set(f, (commaVotes.get(f) || 0) + 1); }
+  const COMMA = [...commaVotes].reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0] ?? 3;
+  const commaFor = s => (styles.commaFmt(s) == null ? COMMA : null);
+
   // 새 행이 들어간 구간은 기존 칸도 새 건수의 크기로(사용자 결정 2026-12-13), 밀린 번호대는 채움도. 그 밖의 칸은 건드리지 않는다
   const edits = [];
   for (const d of data) for (const col of ["K", "L"]) {
@@ -190,6 +203,14 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     // 1등투찰율 크기는 시트 전체를 건수대로(사용자 결정 2026-12-16 — 손으로 맞춘 예전 칸도 44%가 건수보다 작게 밀려 있었다)
     const pt = col === "K" || touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
     const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
+    if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
+  }
+  // 예비기초금액: 쉼표는 앱 번호대만(그 앞의 '일반' 칸은 사용자가 둔 것), 10억 색은 시트 전체에서 색 없는 칸만(사용자 요청 2026-12-16)
+  for (const d of data) {
+    const c = d.cs.G;
+    if (!c || d.g == null) continue;
+    const fmt = resizeFrom != null && d.seq >= resizeFrom ? commaFor(c.s ?? 0) : null, fill = d.g >= BIG_BA && styles.fillOf(c.s ?? 0) === 0 ? fillFor("G", true) : null;
+    const ns = styles.variant(c.s ?? 0, null, fill, null, fmt);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
 
@@ -219,7 +240,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     const tint = col => styles.variant(tS[col]?.s ?? 0, null, fillFor(col, kd[col]));
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
       num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od),
-      num("G", n, r.ba, tint("G")), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
+      num("G", n, r.ba, styles.variant(tS.G?.s ?? 0, null, fillFor("G", kd.G), null, commaFor(tS.G?.s ?? 0))), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
       `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
       `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
       str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
@@ -237,11 +258,11 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const nb = parts.join("");
   const nh = head.replace(/<dimension ref="([A-Z]+\d+:[A-Z]+)(\d+)"\/>/, (s, a, b) => (+b >= lastNew ? s : `<dimension ref="${a}${lastNew}"/>`));
 
-  // 자체 점검: 걷어 낸 자리 밖의 행은 K·L 서식 번호 말고 글자 하나 달라지면 안 된다
+  // 자체 점검: 걷어 낸 자리 밖의 행은 G·K·L 서식 번호 말고 글자 하나 달라지면 안 된다
   const fail = why => { throw new Error(`자체 점검 실패('${name}' 시트): ${why} — 파일을 만들지 않았습니다`); };
   const after = new Map(scanRows(nb).map(x => [x.r, x]));
   const gone = new Set(overlap.map(x => x.r));
-  const loose = s => s.replace(/(<c r="[KL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
+  const loose = s => s.replace(/(<c r="[GKL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
   if (after.size !== rows.length - overlap.length + fresh.length) fail("행 수가 맞지 않습니다");
   for (const x of rows) if (!gone.has(x.r) && loose(after.get(x.r)?.xml ?? "") !== loose(x.xml)) fail(x.r + "행이 달라졌습니다");
   fresh.forEach((f, i) => { if (textOf(cellsOf(after.get(first + i) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail((first + i) + "행에 새 행이 없습니다"); });

@@ -110,7 +110,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
         <span style={{ color: C.txm, fontSize: 12 }}>{rows.length ? `마지막 반영: 개찰일 ${latest.slice(2) || "—"}까지 · ${rows.length.toLocaleString()}건` : "대장이 비어 있습니다"}</span>
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
           <button disabled={!!busy} onClick={() => seedRef.current.click()} style={btn} title="쓰던 년도별_나라장터자료 파일의 '기초자료' 시트를 대장에 채웁니다. 처음 한 번만 하면 됩니다.">기준 파일에서 채우기</button>
-          <button disabled={!!busy || !rows.length} onClick={() => appendRef.current.click()} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }} title="쓰던 년도별_나라장터자료 파일을 고르면, 대장에만 있는 새 행을 맨 아래에 이어 쓴 새 파일을 만듭니다. 1등투찰율 글자 크기는 시트 전체를, 발주처사정율은 손으로 붙여 넣은 최근 행의 글자 크기를 건수대로 함께 맞춥니다. 고른 파일은 바뀌지 않습니다.">엑셀에 이어 쓰기</button>
+          <button disabled={!!busy || !rows.length} onClick={() => appendRef.current.click()} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }} title="쓰던 년도별_나라장터자료 파일을 고르면, 대장에만 있는 새 행을 맨 아래에 이어 쓴 새 파일을 만듭니다. 1등투찰율 글자 크기는 시트 전체를, 발주처사정율은 손으로 붙여 넣은 최근 행의 글자 크기를 건수대로 함께 맞춥니다. 예비기초금액은 천 단위 쉼표로, 10억 이상인데 색이 없는 칸은 초록 등 그 파일의 10억 색으로 칠합니다. 고른 파일은 바뀌지 않습니다.">엑셀에 이어 쓰기</button>
         </span>
         <input ref={seedRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onSeed(f); }} />
         <input ref={appendRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f); }} />

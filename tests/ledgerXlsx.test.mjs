@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx/xlsx.mjs";
 import { fontSizeFor, rateBucket3, appendLedgerRows } from "../src/lib/ledgerXlsx.js";
 import { firstPlaceRate, SEED_HEADER } from "../src/lib/myLedger.js";
-import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
+import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, XF_COMMA, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
 
 const ROWS = [
   { seq: 1, pn: "R26BK00000001-000", k: 100.4729, l: 100.4717 },
@@ -192,7 +192,7 @@ test("밀린 기존 사정율 칸(1등투찰율 13800번·발주처사정율 149
 
 test("없는 크기의 서식은 추가되고 개수 표기도 맞다", async () => {
   const before = styleCounts(base), after = styleCounts((await appendLedgerRows(base, [L])).bytes);
-  assert.deepEqual([before.fonts, before.xfs], [3, 9]);
+  assert.deepEqual([before.fonts, before.xfs], [3, 10]);
   assert.equal(after.fonts, 4); // 9pt 하나
   assert.ok(after.xfs > before.xfs);
   assert.deepEqual([after.fontsAttr, after.xfsAttr], [after.fonts, after.xfs]);
@@ -401,4 +401,41 @@ test("이어 쓰기: 새 행이 없어도 앱 번호대의 크기가 안 맞으�
 test("이어 쓰기: 대장에 기준 파일에서 온 행뿐이면 기존 행의 크기를 건드리지 않는다", async () => {
   const seeded = PASTED.map(r => led(r.pn, { seq_no: r.seq, source: "seed_xlsx" }));
   assert.equal((await appendLedgerRows(pasted, seeded)).bytes, pasted);
+});
+
+// ── 예비기초금액(2026-12-16): 천 단위 콤마와 10억 이상 색. 앱이 넣은 152행이 콤마 없는 '일반'이라 최근 행 다수결이 그것을 되풀이했다
+const BA = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4129, l: 100.2311, ba: 250000000, gXf: XF_COMMA },
+  { seq: 2, pn: "R26BK00000002-000", k: 100.6708, l: 99.8911, ba: 1200000000, gXf: XF_ORANGE },
+  { seq: 3, pn: "R26BK00000003-000", k: 99.9371, l: 100.9712, ba: 300000000 }, // 앱 번호대 앞: 일반 형식이어도 그대로
+  { seq: 4, pn: "R26BK00000004-000", k: 99.2364, l: 99.2347, ba: 1500000000 }, // 앱 번호대, 10억 이상인데 색 없음
+  { seq: 5, pn: "R26BK00000005-000", k: 99.5364, l: 99.5347, ba: 100000000 },
+  { seq: 6, pn: "R26BK00000006-000", k: 99.7364, l: 99.7347, ba: 2000000000, gXf: XF_YELLOW }, // 10억 이상이지만 다른 색 — 그대로
+];
+const baFile = makeFakeXlsx({ rows: BA });
+
+test("새 예비기초금액 칸은 최근 행이 콤마 없는 형식이어도 그 파일의 천 단위 콤마 형식", async () => {
+  const { bytes } = await appendLedgerRows(baFile, [L]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    assert.equal(s.get(8).B.v, L.pn_no, name + " 준비");
+    assert.equal(numFmtOf(bytes, s.get(8).G.s), 177, name);
+  }
+});
+
+test("이어 쓰기: 앱 번호대의 기존 예비기초금액 칸도 콤마 형식으로, 그 앞은 그대로", async () => {
+  const { bytes } = await appendLedgerRows(baFile, [viaApp(4, "R26BK00000004-000"), viaApp(5, "R26BK00000005-000"), viaApp(6, "R26BK00000006-000"), viaApp(7, L.pn_no)]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    assert.deepEqual([2, 3, 4, 5, 6, 7].map(r => numFmtOf(bytes, s.get(r).G.s)), [177, 0, 0, 177, 177, 177], name);
+  }
+});
+
+test("10억 이상 예비기초금액 칸에 색이 없으면 그 파일의 10억 색으로(시트 전체), 다른 색·10억 미만은 그대로", async () => {
+  const { bytes } = await appendLedgerRows(baFile, [L]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    assert.deepEqual([2, 3, 4, 5, 6, 7].map(r => fillRgbOf(bytes, s.get(r).G.s)), [null, ORANGE, null, ORANGE, null, "FFFFFF00"], name);
+    assert.equal(numFmtOf(bytes, s.get(5).G.s), 0, name + ": 색만 바꾸고 형식은 그대로(앱 번호대가 아니다)");
+  }
 });

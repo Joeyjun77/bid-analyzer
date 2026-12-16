@@ -9,19 +9,20 @@ const PTS = [14, 8, 16]; // 글꼴 0·1·2. 칸 서식 번호 = 글꼴번호*2 +
 const xfOf = (pt, fill) => PTS.indexOf(pt) * 2 + (fill ? 1 : 0);
 export const XF_YELLOW = 1, XF_BLUE = 6, XF_ORANGE = 7; // 14pt + 노랑(채움 2)·파랑(채움 3)·주황(채움 4). 행의 kXf·lXf 등으로 고른다
 export const XF_ODD = 8; // 14pt, 숫자 형식 4(#,##0.00)·가운데 정렬 — 한 행만 다른 예외 서식
+export const XF_COMMA = 9; // 14pt, 사용자 파일의 예비기초금액 형식 "#,###"(사용자 정의 177번)
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const XMLH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
 
-const STYLES = XMLH + `<styleSheet ${NS}><fonts count="3">` +
+const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="1"><numFmt numFmtId="177" formatCode="#,###"/></numFmts><fonts count="3">` +
   PTS.map(pt => `<font><sz val="${pt}"/><color theme="1"/><name val="맑은 고딕"/><family val="2"/></font>`).join("") +
   `</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill>` +
   ["FFDCE6F2", "FFFDEADB"].map(c => `<fill><patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill></fill>`).join("") + `</fills>` +
-  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9">` +
+  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10">` +
   PTS.flatMap((_, f) => [0, 2].map(fill => `<xf numFmtId="0" fontId="${f}" fillId="${fill}" borderId="0" xfId="0" applyFont="1"${fill ? ' applyFill="1"' : ""}/>`)).join("") +
   [3, 4].map(fill => `<xf numFmtId="0" fontId="0" fillId="${fill}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`).join("") +
-  `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="177" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 // rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), ba(예비기초금액), kXf·lXf·cXf·dXf·gXf·xXf(서식 번호를 직접) }]
 export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false }) {
