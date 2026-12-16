@@ -2,10 +2,16 @@
 // 엑셀을 통째로 다시 쓰지 않는다. xlsx(zip) 안의 두 시트 XML에 새 행만 끼워 넣고, 다른 항목은 압축된 바이트째 그대로 옮긴다.
 // 원본 바이트는 건드리지 않고 새 바이트를 돌려준다(저장 이름은 부르는 쪽이 새로 짓는다).
 
-import { SEED_HEADER, isG2bNotice, firstNum, firstPlaceRate } from "./myLedger.js";
+import { SEED_HEADER, isG2bNotice, isD2bNotice, firstNum, firstPlaceRate } from "./myLedger.js";
 
-const MAIN = "기초자료";
-const SHEETS = [MAIN, "발주처사정율정리"];
+// 시트마다 다른 것: 넣을 공고(pick), 새 행 자리(top = 2행에 끼우고 기존 행을 민다), 1등투찰율 크기를 건수대로 맞출지(kSize), 밀린 짝/홀 색 번호(backlog)
+// sameYear: 이미 있는 공고를 번호+개찰 연도로 가린다(번호를 해마다 다시 쓰는 곳)
+const G2B = { pick: isG2bNotice, top: false, kSize: true, backlog: { K: 13800, L: 14931 }, sameYear: false };
+// 군부대 엑셀은 최신이 맨 위이고, 1등투찰율은 거의 다 8pt로 건수 규칙이 없다(사용자 파일 실측 2026-12-16)
+// 국방전자조달 번호는 해마다 다시 쓴다(LNG0384-1이 2021년·2026년에 따로 있다)
+const D2B = { pick: isD2bNotice, top: true, kSize: false, backlog: null, sameYear: true };
+const YEARLY = { main: "기초자료", sheets: ["기초자료", "발주처사정율정리"], opt: G2B, missing: "'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요" };
+const MILITARY = { main: "군부대기초자료", sheets: ["군부대기초자료"], opt: D2B, missing: "'군부대기초자료' 시트를 찾지 못했습니다 — 군부대 엑셀이 맞는지 확인해 주세요" };
 const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
 const NOT_XLSX = "엑셀(xlsx) 파일이 아니거나 암호가 걸려 있습니다";
 const UNSUPPORTED = "이 파일의 압축 형식은 이어 쓰기를 지원하지 않습니다 — 엑셀에서 '다른 이름으로 저장'한 파일로 다시 해 주세요";
@@ -23,8 +29,7 @@ const tailTag = s => (String(s ?? "").match(/\/\/\s*\(([^)]*)\)\s*$/) || [])[1] 
 const BIG_BA = 1e9;
 // 개찰일 칸 색 = 개찰 연도(2025 진한 빨강·2026 연한 빨강 …). 글자 "26-12-07 11:00"의 앞 두 자리, 날짜가 숫자로 든 옛 칸은 null
 const odYear = s => (String(s ?? "").match(/^(\d\d)-\d\d-\d\d/) || [])[1] ?? null;
-// 사용자가 짝/홀 색을 아직 안 칠한 구간의 첫 번호. 이 번호부터는 기존 칸도 칠한다(사용자 결정 2026-12-13). 그 앞의 다른 색은 일부러 둔 것
-const BACKLOG_FROM = { K: 13800, L: 14931 };
+// G2B.backlog = 사용자가 짝/홀 색을 아직 안 칠한 구간의 첫 번호. 이 번호부터는 기존 칸도 칠한다(사용자 결정 2026-12-13). 그 앞의 다른 색은 일부러 둔 것
 // 새 행의 칸 서식을 고를 때 보는 최근 행 수
 const RECENT = 200;
 
@@ -116,9 +121,22 @@ const textOf = (c, sst) => (!c || c.raw == null ? null : c.t === "s" ? sst[+c.ra
 const numOf = c => (c && c.raw != null && c.raw !== "" && (c.t == null || c.t === "n") && Number.isFinite(+c.raw) ? +c.raw : null);
 const WANT = new Set(["A", "B", "C", "D", "F", "G", "K", "L"]);
 
+// 행을 k칸 아래로 밀 때: 2행부터의 칸 주소를 k만큼 내린다(엑셀이 1행 아래에 행을 끼울 때와 같다). 함수 이름(LOG10() 같은 것)은 건드리지 않는다
+const MAX_ROW = 1048576;
+const shiftRefs = (s, k) => s.replace(/(?<![A-Za-z0-9_.])(\$?[A-Z]{1,3}\$?)(\d+)(?![\d(A-Za-z_])/g, (m, c, d) => (+d >= 2 ? c + Math.min(+d + k, MAX_ROW) : m));
+const shiftAttrs = (s, k) => s.replace(/\b(ref|sqref|activeCell|topLeftCell)="([^"]*)"/g, (m, a, v) => `${a}="${shiftRefs(v, k)}"`);
+function shiftRows(body, k) {
+  return body.replace(/<row r="(\d+)"/g, (m, r) => `<row r="${+r + k}"`)
+    .replace(/<c r="([A-Z]+)(\d+)"/g, (m, c, r) => `<c r="${c}${+r + k}"`)
+    .replace(/<f\b([^>]*)>([^<]*)<\/f>/g, (m, a, f) => {
+      if (/[!"\[]/.test(f)) throw new Error("다른 시트·글자가 든 수식이 있어 행을 밀 수 없습니다 — 파일을 만들지 않았습니다");
+      return `<f${shiftAttrs(a, k)}>${shiftRefs(f, k)}</f>`;
+    });
+}
+
 // 돌려주는 값: { skipped } | { info, pns, notReady, notComputable, xml(바뀐 것이 없으면 null) }
 // resizeFrom: 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 새 행처럼 다시 맞춘다(손으로 붙여 넣어 크기를 안 맞춘 행, 2026-12-14)
-function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
+function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
   const sd0 = xml.indexOf("<sheetData>"), sd1 = xml.indexOf("</sheetData>");
   if (sd0 < 0 || sd1 < 0) return { skipped: "자료 행이 없습니다" };
   const head = xml.slice(0, sd0 + 11), body = xml.slice(sd0 + 11, sd1), tail = xml.slice(sd1);
@@ -133,10 +151,11 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
 
   // 자료 행 = 공고번호가 있고 발주처사정율(L)이 숫자인 행
   const data = [], have = new Set(); // have = 이미 있는 공고(발주처사정율이 비어 있어도 다시 넣지 않는다)
+  const keyOf = (pn, od) => (opt.sameYear ? pn + "|" + (odYear(od) ?? "?") : pn); // 연도를 못 읽은 칸("?")은 어느 해와도 같은 공고로 본다
   for (const row of rows) {
     if (row.r === 1) continue;
     const cs = cellsOf(row, WANT), pn = (textOf(cs.B, sst) || "").trim(), l = numOf(cs.L);
-    if (pn) have.add(pn);
+    if (pn) have.add(keyOf(pn, textOf(cs.F, sst)));
     if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l, ag: squash(textOf(cs.D, sst)), c: textOf(cs.C, sst), f: textOf(cs.F, sst), g: numOf(cs.G) });
   }
   const tmpl = data.reduce((a, b) => (b.seq != null && (!a || b.seq > a.seq) ? b : a), null); // 번호가 가장 큰 행 = 가장 최근에 넣은 행
@@ -144,7 +163,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   // 값이 하나라도 있는 가장 아래 행. 자료 행이 아니어도(메모 등) 덮어쓰지 않는다
   const last = rows.reduce((a, b) => (/<(v|is)[\s>]/.test(b.inner) && b.r > a.r ? b : a), tmpl.row);
 
-  const cand = ledgerRows.filter(r => isG2bNotice(r.pn_no) && !have.has(r.pn_no.trim()));
+  const cand = ledgerRows.filter(r => opt.pick(r.pn_no) && !have.has(keyOf(r.pn_no.trim(), r.od)) && !have.has(keyOf(r.pn_no.trim(), null)));
   const fresh = [], notComputable = [];
   let notReady = 0;
   for (const r of cand) {
@@ -157,10 +176,12 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const redo = resizeFrom == null ? [] : data.filter(d => d.seq >= resizeFrom);
   if (!fresh.length && !redo.length) return { info, pns: [], notReady, notComputable, xml: null };
 
-  const first = last.r + 1, lastNew = last.r + fresh.length;
-  const overlap = rows.filter(x => x.r >= first && x.r <= lastNew); // 그 자리에 있던 빈 서식 행 — 걷어 내고 넣는다
+  const top = opt.top, first = top ? 2 : last.r + 1, lastNew = first + fresh.length - 1;
+  const overlap = top ? [] : rows.filter(x => x.r >= first && x.r <= lastNew); // 그 자리에 있던 빈 서식 행 — 걷어 내고 넣는다
   const merged = [...tail.matchAll(/<mergeCell ref="[A-Z]+(\d+)(?::[A-Z]+(\d+))?"/g)].some(m => +m[1] <= lastNew && +(m[2] || m[1]) >= first);
-  if (fresh.length && (merged || overlap.some(x => x.inner.includes("<f")))) throw new Error(`'${name}' 시트: 새 행을 넣을 자리(${first}~${lastNew}행)에 수식 또는 병합 칸이 있습니다`);
+  if (!top && fresh.length && (merged || overlap.some(x => x.inner.includes("<f")))) throw new Error(`'${name}' 시트: 새 행을 넣을 자리(${first}~${lastNew}행)에 수식 또는 병합 칸이 있습니다`);
+  // 밀면 따라오지 못하는 것(표·메모·그림·확장 조건부 서식)이 있으면 만들지 않는다
+  if (top && fresh.length && /<(tableParts|legacyDrawing|drawing)\b|<xm:sqref>/.test(tail)) throw new Error(`'${name}' 시트: 표·메모·그림이 있어 행을 밀 수 없습니다`);
 
   // 구간 건수 = 기존 자료 행 + 새 행
   const cnt = { K: new Map(), L: new Map() }, touched = { K: new Set(), L: new Set() };
@@ -204,7 +225,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
     if (v == null) continue;
     // 1등투찰율 크기는 시트 전체를 건수대로(사용자 결정 2026-12-16 — 손으로 맞춘 예전 칸도 44%가 건수보다 작게 밀려 있었다)
-    const pt = col === "K" || touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
+    const pt = (col === "K" ? opt.kSize : touched[col].has(rateBucket3(v))) ? sizeOf(col, v) : null, fill = fresh.length && opt.backlog && d.seq >= opt.backlog[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
     const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
@@ -243,15 +264,16 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     return `<c r="${col}${n}"${sAttr(col, s)} t="inlineStr"><is><t${t !== t.trim() ? ' xml:space="preserve"' : ""}>${t}</t></is></c>`;
   };
   const rowOpen = tmpl.row.open.replace(/ (hidden|collapsed)="[^"]*"/g, ""); // 본보기 행이 필터로 숨겨져 있어도 새 행은 보이게
-  let seq = tmpl.seq, n = last.r;
-  const rowsXml = fresh.map(({ r, k, l }) => {
-    n++; seq++;
+  let seq = tmpl.seq;
+  const rowsXml = fresh.map(({ r, k, l }, i) => {
+    const n = top ? lastNew - i : first + i; // 맨 위에 끼울 때는 가장 최근 공고가 2행
+    seq++;
     const p = (r.ar1_text || "").indexOf("("), kd = kinds(r.pn, squash(r.ag), r.ba, k, l, r.od);
     const tint = col => styles.variant(tS[col]?.s ?? 0, null, fillFor(col, kd[col]));
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
       num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od, kd.F == null || !yearColored ? undefined : tint("F")),
       num("G", n, r.ba, styles.variant(tS.G?.s ?? 0, null, fillFor("G", kd.G), null, commaFor(tS.G?.s ?? 0))), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
-      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
+      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, opt.kSize ? sizeOf("K", k) : null, fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
       `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
       str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
       str("N", n, r.own_adj_text), str("O", n, r.dev_text), str("P", n, r.fr_text), str("Q", n, r.own_ratio_text),
@@ -259,14 +281,21 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
       str("X", n, r.co), str("Y", n, r.co_no),
     ].join("") + "</row>";
   });
-  edits.push({ at: last.end, len: (overlap.length ? overlap[overlap.length - 1].end : last.end) - last.end, text: rowsXml.join("") });
+  if (top) rowsXml.reverse();
+  else edits.push({ at: last.end, len: (overlap.length ? overlap[overlap.length - 1].end : last.end) - last.end, text: rowsXml.join("") });
   edits.sort((a, b) => a.at - b.at);
   const parts = []; // 편집마다 글자 전체를 다시 잇지 않게, 조각을 모아 한 번에 잇는다
   let pos = 0;
   for (const e of edits) { parts.push(body.slice(pos, e.at), e.text); pos = e.at + e.len; }
   parts.push(body.slice(pos));
-  const nb = parts.join("");
-  const nh = head.replace(/<dimension ref="([A-Z]+\d+:[A-Z]+)(\d+)"\/>/, (s, a, b) => (+b >= lastNew ? s : `<dimension ref="${a}${lastNew}"/>`));
+  let nb = parts.join(""), nh, nt = tail;
+  if (top && fresh.length) {
+    // 칸 서식을 바꾼 뒤 1행 아래를 통째로 밀고 그 자리에 새 행. 서식 편집은 2행부터라 1행 끝 위치는 그대로다
+    const h = rows.find(x => x.r === 1), k = fresh.length;
+    nb = nb.slice(0, h.end) + rowsXml.join("") + shiftRows(nb.slice(h.end), k);
+    nh = shiftAttrs(head, k);
+    nt = shiftAttrs(tail, k).replace(/<formula>([^<]*)<\/formula>/g, (m, f) => `<formula>${shiftRefs(f, k)}</formula>`);
+  } else nh = head.replace(/<dimension ref="([A-Z]+\d+:[A-Z]+)(\d+)"\/>/, (s, a, b) => (+b >= lastNew ? s : `<dimension ref="${a}${lastNew}"/>`));
 
   // 자체 점검: 걷어 낸 자리 밖의 행은 F·G·K·L 서식 번호 말고 글자 하나 달라지면 안 된다
   const fail = why => { throw new Error(`자체 점검 실패('${name}' 시트): ${why} — 파일을 만들지 않았습니다`); };
@@ -274,11 +303,15 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const gone = new Set(overlap.map(x => x.r));
   const loose = s => s.replace(/(<c r="[FGKL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
   if (after.size !== rows.length - overlap.length + fresh.length) fail("행 수가 맞지 않습니다");
-  for (const x of rows) if (!gone.has(x.r) && loose(after.get(x.r)?.xml ?? "") !== loose(x.xml)) fail(x.r + "행이 달라졌습니다");
-  fresh.forEach((f, i) => { if (textOf(cellsOf(after.get(first + i) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail((first + i) + "행에 새 행이 없습니다"); });
+  const moved = top ? fresh.length : 0; // 맨 위에 끼웠으면 기존 2행부터는 그만큼 아래에서, 행 번호·수식 주소만 다르게 있어야 한다
+  for (const x of rows) {
+    const at = x.r >= 2 ? x.r + moved : x.r;
+    if (!gone.has(x.r) && loose(after.get(at)?.xml ?? "") !== loose(moved && x.r >= 2 ? shiftRows(x.xml, moved) : x.xml)) fail(x.r + "행이 달라졌습니다");
+  }
+  fresh.forEach((f, i) => { const at = top ? lastNew - i : first + i; if (textOf(cellsOf(after.get(at) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail(at + "행에 새 행이 없습니다"); });
 
   if (fresh.length) { info.firstRow = first; info.lastRow = lastNew; }
-  return { info, pns: fresh.map(f => f.r.pn_no), notReady, notComputable, xml: nh + nb + tail };
+  return { info, pns: fresh.map(f => f.r.pn_no), notReady, notComputable, xml: nh + nb + nt };
 }
 
 // ── zip: 바뀐 항목만 다시 압축하고 나머지는 압축된 바이트를 그대로 옮긴다.
@@ -356,7 +389,11 @@ async function writeZip(b, zip, changed) {
 // — 그 앞은 기준 파일(손으로 맞춘 판)이라 두고, 그 뒤는 손으로 붙여 넣은 행이 섞여도 이어 쓸 때마다 맞춘다.
 // → { bytes(바뀐 것이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
 const firstAppSeq = rows => rows.reduce((m, r) => (r.source === "myres" && r.seq_no != null && (m == null || r.seq_no < m) ? r.seq_no : m), null);
-export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom = firstAppSeq(ledgerRows) } = {}) {
+export const appendLedgerRows = (bytes, ledgerRows, { resizeFrom = firstAppSeq(ledgerRows) } = {}) => appendTo(bytes, ledgerRows, YEARLY, resizeFrom);
+// 군부대 엑셀: 국방전자조달 공고를 "군부대기초자료" 2행부터 최신순으로 끼우고 기존 행은 아래로 민다(사용자 요청 2026-12-16). 다시 맞출 번호대는 없다
+export const appendMilitaryRows = (bytes, ledgerRows) => appendTo(bytes, ledgerRows, MILITARY, null);
+
+async function appendTo(bytes, ledgerRows, { main: MAIN, sheets: SHEETS, opt, missing }, resizeFrom) {
   if (!bytes || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(NOT_XLSX); // 옛 xls·암호 걸린 파일은 zip이 아니다
   const zip = readZip(bytes);
   const text = name => { const en = zip.entries.find(x => x.name === name); return en ? unzipText(bytes, en) : null; };
@@ -371,19 +408,30 @@ export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom = firstAp
   const sstXml = (await text("xl/sharedStrings.xml")) || "";
   const sst = (sstXml.match(/<si\/>|<si>[\s\S]*?<\/si>/g) || []).map(si => unesc([...si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("")));
   const styles = openStyles(stylesXml);
+  // 행을 밀었으면: 이 시트를 가리키는 이름·다른 시트 수식은 따라 밀지 못하니 거부하고, 계산 순서(calcChain)의 이 시트 칸 주소는 함께 민다
+  const followShift = async (name, k) => {
+    const tags = wb.match(/<sheet\b[^>]*>/g) || [], nameOf = t => unesc(attr(t, "name") ?? "");
+    const refRe = new RegExp(`'?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'?!`);
+    const others = await Promise.all(tags.filter(t => nameOf(t) !== name).map(t => sheetPath(nameOf(t))).filter(Boolean).map(text));
+    if ([wb, ...others].some(t => t && refRe.test(unesc(t)))) throw new Error(`'${name}' 시트를 다른 시트나 이름이 참조하고 있어 행을 밀 수 없습니다 — 파일을 만들지 않았습니다`);
+    const cc = await text("xl/calcChain.xml"), id = attr(tags.find(t => nameOf(t) === name), "sheetId");
+    if (!cc) return;
+    let cur = null; // i가 없는 칸은 앞 칸과 같은 시트
+    changed.set("xl/calcChain.xml", cc.replace(/<c\b([^>]*?)\/>/g, (m, a) => { cur = attr(a, "i") ?? cur; return cur === id ? m.replace(/\br="([A-Z]+)(\d+)"/, (x, c, d) => `r="${c}${+d >= 2 ? +d + k : d}"`) : m; }));
+  };
 
   const sheets = [], changed = new Map();
   let main = null;
   for (const name of SHEETS) {
     const path = sheetPath(name), xml = path && await text(path);
     if (!xml) {
-      if (name === MAIN) throw new Error("'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요");
+      if (name === MAIN) throw new Error(missing);
       sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: "시트가 없습니다" });
       continue;
     }
-    const res = appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom);
+    const res = appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt);
     if (res.skipped) {
-      if (name === MAIN) throw new Error(`'기초자료' 시트: ${res.skipped}`);
+      if (name === MAIN) throw new Error(`'${MAIN}' 시트: ${res.skipped}`);
       sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: res.skipped });
       continue;
     }
@@ -393,6 +441,7 @@ export async function appendLedgerRows(bytes, ledgerRows, { resizeFrom = firstAp
   }
   const report = { added: main.info.added, pns: main.pns, sheets, notReady: main.notReady, notComputable: main.notComputable };
   if (!changed.size) return { bytes, report };
+  if (opt.top && main.info.added) await followShift(MAIN, main.info.added);
   const stylesOut = styles.save();
   if (stylesOut) changed.set("xl/styles.xml", stylesOut);
   return { bytes: await writeZip(bytes, zip, changed), report };

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as XLSX from "xlsx/xlsx.mjs";
-import { fontSizeFor, rateBucket3, appendLedgerRows } from "../src/lib/ledgerXlsx.js";
+import { fontSizeFor, rateBucket3, appendLedgerRows, appendMilitaryRows } from "../src/lib/ledgerXlsx.js";
 import { firstPlaceRate, SEED_HEADER } from "../src/lib/myLedger.js";
 import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, XF_COMMA, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
 
@@ -468,4 +468,82 @@ test("이어 쓰기: 앱 번호대의 기존 개찰일 칸도 그 연도의 색�
     const s = readSheet(bytes, name);
     assert.deepEqual([2, 3, 6, 7, 8].map(r => fillRgbOf(bytes, s.get(r).F.s)), ["FFFFFF00", ORANGE, ORANGE, ORANGE, ORANGE], name);
   }
+});
+
+// ── 군부대 엑셀("군부대기초자료" 시트, 2026-12-16): 최신이 맨 위, 국방전자조달 공고만. 새 행은 2행부터 끼우고 기존 행을 민다
+const MIL = "군부대기초자료";
+const MROWS = [
+  { seq: 3, pn: "UMM0003-1", k: 100.4729, l: 100.4717, od: "26-12-10 11:00", ag: "국군재정관리단" },
+  { seq: 2, pn: "UMM0002-1", k: 99.1, l: 100.4712, od: "26-12-09 11:00", ag: "국군재정관리단", lPt: 8 },
+  { seq: 1, pn: "LPK0001-1", k: 99.3, l: 99.35, od: "26-12-08 11:00", ag: "제1보병사단" },
+];
+const mil = makeFakeXlsx({ rows: MROWS, sheetName: MIL, sheet2: false, blankTail: 1, cf: true, calcChain: true });
+const M1 = led("UMM0010-1", { ag: "국군재정관리단", od: "26-12-15 11:00", od_date: "2026-12-15" });
+const M2 = led("UMM0011-1", { ag: "제9보병사단", od: "26-12-16 11:00", od_date: "2026-12-16" });
+
+test("군부대: 새 행은 2행부터 최신이 위로, 번호는 최댓값 다음, 나라장터·이미 있는 공고는 넣지 않는다", async () => {
+  const { bytes, report } = await appendMilitaryRows(mil, [M1, L, M2, led("UMM0003-1")]);
+  const s = readSheet(bytes, MIL);
+  assert.deepEqual([2, 3, 4, 5, 6].map(r => [s.get(r).A.v, s.get(r).B.v]), [[5, "UMM0011-1"], [4, "UMM0010-1"], [3, "UMM0003-1"], [2, "UMM0002-1"], [1, "LPK0001-1"]]);
+  assert.deepEqual([s.get(2).F.v, s.get(2).D.v, s.get(2).S.v], ["26-12-16 11:00", "제9보병사단", 195510978]);
+  assert.equal(s.get(2).K.f, "(((S2-H2)/P2%+H2)/G2)*100");
+  assert.equal(s.get(2).K.v, firstPlaceRate(M2));
+  assert.deepEqual([report.added, report.pns, report.notReady, report.notComputable], [2, ["UMM0010-1", "UMM0011-1"], 0, []]);
+  assert.deepEqual(report.sheets.map(x => [x.name, x.added, x.firstRow, x.lastRow, x.skipped]), [[MIL, 2, 2, 3, null]]);
+});
+
+test("군부대: 밀린 기존 행은 행 번호 말고 그대로이고, 수식·크기 표기·필터·조건부 서식·계산 순서도 함께 밀린다", async () => {
+  const { bytes } = await appendMilitaryRows(mil, [M1, M2]);
+  const s = readSheet(bytes, MIL), o = readSheet(mil, MIL);
+  for (const [r, cells] of o) {
+    if (r === 1) { assert.deepEqual(s.get(1), cells); continue; }
+    for (const [col, c] of Object.entries(cells)) {
+      const n = s.get(r + 2)[col];
+      if (col === "L") assert.equal(n.v, c.v, `L${r}`); // 발주처사정율은 구간 건수가 늘면 크기만 바뀐다
+      else assert.deepEqual(n, { ...c, f: c.f && c.f.replace(/([A-Z])(\d+)/g, (m, a, d) => a + (+d + 2)) }, `${col}${r}`);
+    }
+  }
+  const xml = entryText(bytes, sheetFile(bytes, MIL));
+  assert.match(xml, /<dimension ref="A1:Y7"\/>/);
+  assert.match(xml, /<autoFilter ref="L1:L6"\/>/);
+  assert.match(xml, /<conditionalFormatting sqref="X5:X1048576 X1:X4">/);
+  assert.equal(entryText(bytes, "xl/calcChain.xml").match(/<c [^>]*\/>/g).join(""), '<c r="K4" i="1"/><c r="K5"/><c r="K6"/>');
+  for (const name of entryNames(mil)) if (![sheetFile(mil, MIL), "xl/styles.xml", "xl/calcChain.xml"].includes(name)) assert.equal(entryText(bytes, name), entryText(mil, name), name);
+});
+
+test("군부대: 1등투찰율 글자 크기는 기존 칸을 건드리지 않고, 새 칸은 최근 행 모양 그대로", async () => {
+  const { bytes } = await appendMilitaryRows(mil, [M1]);
+  const s = readSheet(bytes, MIL), o = readSheet(mil, MIL);
+  for (const r of [2, 3, 4]) assert.equal(s.get(r + 1).K.s, o.get(r).K.s, `K${r}`);
+  assert.equal(ptOf(bytes, s.get(2).K.s), 14);
+  // 발주처사정율은 년도별과 같은 규칙: 100.471 구간 기존 2건 + 새 1건 = 3건 → 9pt
+  assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 9]);
+});
+
+test("군부대: 새 행이 없으면 파일을 그대로 돌려준다", async () => {
+  const { bytes, report } = await appendMilitaryRows(mil, [L, led("UMM0002-1")]);
+  assert.equal(bytes, mil);
+  assert.equal(report.added, 0);
+});
+
+test("군부대: SheetJS도 결과 파일을 읽는다", async () => {
+  const { bytes } = await appendMilitaryRows(mil, [M1, M2]);
+  const rows = XLSX.utils.sheet_to_json(XLSX.read(bytes, { type: "array" }).Sheets[MIL], { header: 1 });
+  assert.deepEqual(rows.slice(1, 6).map(r => r[1]), ["UMM0011-1", "UMM0010-1", "UMM0003-1", "UMM0002-1", "LPK0001-1"]);
+});
+
+test("군부대: 시트가 없으면 거부", async () => {
+  await assert.rejects(appendMilitaryRows(base, [M1]), /군부대기초자료/);
+});
+
+test("군부대: 다른 시트가 이 시트를 참조하면 밀면 어긋나므로 거부", async () => {
+  await assert.rejects(appendMilitaryRows(makeFakeXlsx({ rows: MROWS, sheetName: MIL, sheet2: false, crossRef: true }), [M1]), /참조/);
+});
+
+// 실제 파일: 국방전자조달 번호는 해마다 다시 쓴다(LNG0384-1이 2021년과 2026년에 따로 있다) — 번호만 보면 2026년 공고 16건이 빠졌다
+test("군부대: 공고번호가 같아도 개찰 연도가 다르면 다른 공고로 넣고, 같은 해면 이미 있는 것으로 본다", async () => {
+  const old = led("LPK0001-1", { od: "21-03-02 11:00", od_date: "2021-03-02" }), same = led("LPK0001-1", { od: "26-12-30 11:00", od_date: "2026-12-30" });
+  const { report } = await appendMilitaryRows(mil, [old]);
+  assert.deepEqual(report.pns, ["LPK0001-1"]);
+  assert.equal((await appendMilitaryRows(mil, [same])).report.added, 0);
 });

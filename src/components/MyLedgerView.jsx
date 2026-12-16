@@ -4,7 +4,7 @@ import React, { useState, useMemo, useRef } from "react";
 import * as XLSX from "xlsx";
 import { C } from "../lib/constants.js";
 import { COMPANY, parseLedgerRows, filterLedger, firstNum, firstPlaceRate } from "../lib/myLedger.js";
-import { appendLedgerRows } from "../lib/ledgerXlsx.js";
+import { appendLedgerRows, appendMilitaryRows } from "../lib/ledgerXlsx.js";
 import { sbSaveLedger } from "../lib/supabase.js";
 
 const STEP = 200;
@@ -56,7 +56,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState(null);   // { type: "ok" | "err", text }
   const [result, setResult] = useState(null); // 이어 쓰기 결과 { report, bytes, name }
-  const seedRef = useRef(null), appendRef = useRef(null);
+  const seedRef = useRef(null), appendRef = useRef(null), milRef = useRef(null);
 
   const years = useMemo(() => [...new Set((rows || []).map(r => (r.od_date || "").slice(0, 4)).filter(Boolean))].sort().reverse(), [rows]);
   const shown = useMemo(() => filterLedger(rows || [], { g2bOnly, year, q, sort }), [rows, g2bOnly, year, q, sort]);
@@ -82,14 +82,15 @@ export default function MyLedgerView({ rows, error, onReload }) {
     finally { setBusy(""); }
   };
 
-  // 쓰던 파일을 골라 새 행을 이어 쓰고, 앱으로 들어온 번호대의 발주처사정율 글자 크기·빨강도 맞춘 사본을 만든다(원본은 그대로)
-  const onAppend = async file => {
+  // 쓰던 파일을 골라 새 행을 이어 쓰고, 앱으로 들어온 번호대의 발주처사정율 글자 크기·빨강도 맞춘 사본을 만든다(원본은 그대로).
+  // military = 군부대 엑셀: 국방전자조달 공고를 2행부터 최신순으로 끼운다
+  const onAppend = async (file, military) => {
     setNote(null); setResult(null); setBusy("엑셀에 이어 쓰는 중… (10초쯤 걸립니다)");
     try {
       await tick();
       const src = await readBytes(file);
-      const { bytes, report } = await appendLedgerRows(src, rows);
-      setResult({ report, bytes: bytes === src ? null : bytes, name: `년도별_나라장터자료_${stamp()}.xlsx` });
+      const { bytes, report } = await (military ? appendMilitaryRows : appendLedgerRows)(src, rows);
+      setResult({ report, military, bytes: bytes === src ? null : bytes, name: `${military ? "군부대엑셀" : "년도별_나라장터자료"}_${stamp()}.xlsx` });
     } catch (e) { setNote({ type: "err", text: e.message }); }
     finally { setBusy(""); }
   };
@@ -111,9 +112,11 @@ export default function MyLedgerView({ rows, error, onReload }) {
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
           <button disabled={!!busy} onClick={() => seedRef.current.click()} style={btn} title="쓰던 년도별_나라장터자료 파일의 '기초자료' 시트를 대장에 채웁니다. 처음 한 번만 하면 됩니다.">기준 파일에서 채우기</button>
           <button disabled={!!busy || !rows.length} onClick={() => appendRef.current.click()} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }} title="쓰던 년도별_나라장터자료 파일을 고르면, 대장에만 있는 새 행을 맨 아래에 이어 쓴 새 파일을 만듭니다. 1등투찰율 글자 크기는 시트 전체를, 발주처사정율은 손으로 붙여 넣은 최근 행의 글자 크기를 건수대로 함께 맞춥니다. 예비기초금액은 천 단위 쉼표로, 10억 이상인데 색이 없는 칸은 초록 등 그 파일의 10억 색으로 칠합니다. 고른 파일은 바뀌지 않습니다.">엑셀에 이어 쓰기</button>
+          <button disabled={!!busy || !rows.length} onClick={() => milRef.current.click()} style={btn} title="쓰던 군부대 엑셀을 고르면, 대장에만 있는 국방전자조달 공고를 '군부대기초자료' 시트 2행부터 최신순으로 끼워 넣은 새 파일을 만듭니다. 기존 행은 그만큼 아래로 밀립니다. 발주처사정율 글자 크기·빨강, 개찰일·10억 색은 년도별 파일과 같은 규칙이고, 1등투찰율 글자 크기는 건드리지 않습니다. 고른 파일은 바뀌지 않습니다.">군부대 엑셀에 이어 쓰기</button>
         </span>
         <input ref={seedRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onSeed(f); }} />
-        <input ref={appendRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f); }} />
+        <input ref={appendRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f, false); }} />
+        <input ref={milRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f, true); }} />
       </div>
 
       {busy && <div style={{ padding: "8px 12px", marginBottom: 10, background: C.bg2, border: "1px solid " + C.bdr, borderRadius: 8, color: C.txm, fontSize: 12 }}>{busy}</div>}
@@ -126,14 +129,14 @@ export default function MyLedgerView({ rows, error, onReload }) {
                 새 행 {rep.added.toLocaleString()}건 · 글자 크기·색이 바뀌는 기존 칸 {rep.sheets.reduce((s, x) => s + x.bumped, 0).toLocaleString()}개 · 시트 {rep.sheets.filter(x => x.added || x.bumped).length}장
               </div>
               {rep.sheets.map(x => <div key={x.name} style={{ color: C.txm }}>{x.name}: {x.skipped ? `건너뜀 — ${x.skipped}` : x.added ? `${x.firstRow}~${x.lastRow}행에 ${x.added}건, 바뀐 기존 칸 ${x.bumped}개` : x.bumped ? `새 행 없음, 바뀐 기존 칸 ${x.bumped}개` : "새 행 없음"}</div>)}
-              <div style={{ color: C.txm, marginTop: 4 }}>받은 파일을 엑셀로 열어 확인한 뒤 쓰던 파일을 바꾸세요. {rep.added ? "새 행은 맨 아래에 있습니다." : "새 행 없이 기존 칸의 서식(글자 크기·색·숫자 형식)만 맞췄고, 값은 바뀌지 않았습니다."} 고른 파일은 바뀌지 않았습니다.</div>
+              <div style={{ color: C.txm, marginTop: 4 }}>받은 파일을 엑셀로 열어 확인한 뒤 쓰던 파일을 바꾸세요. {rep.added ? (result.military ? "새 행은 2행부터 최신순으로 있고, 기존 행은 그만큼 아래로 밀렸습니다." : "새 행은 맨 아래에 있습니다.") : "새 행 없이 기존 칸의 서식(글자 크기·색·숫자 형식)만 맞췄고, 값은 바뀌지 않았습니다."} 고른 파일은 바뀌지 않았습니다.</div>
               <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center" }}>
                 <button onClick={download} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }}>내려받기</button>
                 <span style={{ color: C.txd }}>{result.name}</span>
                 <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: "auto" }}>닫기</button>
               </div>
             </>
-          ) : <div>추가할 새 행이 없습니다 — 고른 파일에 대장의 나라장터 공고가 이미 모두 있고 글자 크기도 맞습니다. <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: 8 }}>닫기</button></div>}
+          ) : <div>{result.military ? "추가할 새 행이 없습니다 — 고른 파일에 대장의 국방전자조달 공고가 이미 모두 있습니다." : "추가할 새 행이 없습니다 — 고른 파일에 대장의 나라장터 공고가 이미 모두 있고 글자 크기도 맞습니다."} <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: 8 }}>닫기</button></div>}
           {rep.notReady > 0 && <div style={{ color: C.txm, marginTop: 4 }}>결과 대기 {rep.notReady}건 — 예정가격·1순위금액이 아직 없어 다음에 넣습니다.</div>}
           {rep.notComputable.length > 0 && <div style={{ color: "#ef6f6f", marginTop: 4 }}>계산 불가 {rep.notComputable.length}건(넣지 않음): {rep.notComputable.slice(0, 5).join(", ")}{rep.notComputable.length > 5 ? " 외" : ""}</div>}
         </div>

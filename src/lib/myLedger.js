@@ -117,6 +117,8 @@ export function planLedgerSave(incoming, existing) {
 // 사용자 파일에는 나라장터 공고만 들어간다(국방전자조달·한전 등 제외)
 // 2024-12~2025-02 전환기 공고는 옛 번호에 끝자리만 세 자리다(20241240565-000) — 사용자 파일에 7건
 export const isG2bNotice = pn => /^R\d{2}BK\d+-\d+$/.test(pn || "") || /^\d{11}-\d{2,3}$/.test(pn || "");
+// 국방전자조달 공고(UMM1838-1, LPK0242-2) — 군부대 엑셀에는 이것만 들어간다(사용자 파일 3,265건 전부, 2026-12-16)
+export const isD2bNotice = pn => /^[A-Z]{3}\d{4}-\d+$/.test(pn || "");
 
 // 1등 투찰률 = ((1순위금액 − A값) / 투찰율% + A값) / 예비기초금액 × 100 — 사용자 엑셀 K열 수식과 같다
 export function firstPlaceRate(row) {

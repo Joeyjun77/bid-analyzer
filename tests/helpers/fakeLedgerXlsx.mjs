@@ -25,7 +25,8 @@ const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="1"><numFmt numFmtId="17
   `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="177" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 // rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), od(개찰일 글자), ba(예비기초금액), kXf·lXf·cXf·dXf·fXf·gXf·xXf(서식 번호를 직접) }]
-export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false }) {
+// sheetName: 첫 시트 이름(군부대 엑셀은 "군부대기초자료"), cf: X열 조건부 서식, calcChain: K칸 계산 순서 파일, crossRef: "분석" 시트에 첫 시트를 참조하는 수식
+export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false, sheetName = "기초자료", cf = false, calcChain = false, crossRef = false }) {
   const sst = [];
   const si = s => { let i = sst.indexOf(s); if (i < 0) i = sst.push(s) - 1; return i; };
   const sheetXml = () => {
@@ -51,11 +52,12 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
     return XMLH + `<worksheet ${NS}><dimension ref="A1:Y${n}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="16.5"/>` +
       `<cols><col min="1" max="25" width="12" customWidth="1"/></cols><sheetData>${out.join("")}</sheetData><autoFilter ref="L1:L${lastValue}"/>` +
       (mergeTail ? `<mergeCells count="1"><mergeCell ref="A${lastValue + 1}:B${lastValue + 1}"/></mergeCells>` : "") +
+      (cf ? `<conditionalFormatting sqref="X3:X1048576 X1:X2"><cfRule type="duplicateValues" dxfId="0" priority="1"/></conditionalFormatting>` : "") +
       `<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
   };
-  const names = ["기초자료", ...(sheet2 ? ["발주처사정율정리"] : []), "분석"];
+  const names = [sheetName, ...(sheet2 ? ["발주처사정율정리"] : []), "분석"];
   const sheets = names.map(nm => nm === "분석"
-    ? XMLH + `<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>손대지 않는 시트</t></is></c><c r="B1"><v>42</v></c></row></sheetData></worksheet>`
+    ? XMLH + `<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>손대지 않는 시트</t></is></c><c r="B1">${crossRef ? `<f>${sheetName}!A2</f>` : ""}<v>42</v></c></row></sheetData></worksheet>`
     : sheetXml());
   const files = {
     "[Content_Types].xml": XMLH + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
@@ -71,6 +73,11 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
     "xl/sharedStrings.xml": XMLH + `<sst ${NS} count="${sst.length}" uniqueCount="${sst.length}">` + sst.map(s => `<si><t>${esc(s)}</t><rPh sb="0" eb="1"><t>후리가나</t></rPh></si>`).join("") + `</sst>`,
   };
   sheets.forEach((x, i) => { files[`xl/worksheets/sheet${i + 1}.xml`] = x; });
+  if (calcChain) {
+    files["xl/calcChain.xml"] = XMLH + `<calcChain ${NS}>` + rows.map((_, i) => `<c r="K${i + 2}"${i ? "" : ' i="1"'}/>`).join("") + `</calcChain>`;
+    files["xl/_rels/workbook.xml.rels"] = files["xl/_rels/workbook.xml.rels"].replace("</Relationships>", `<Relationship Id="rId92" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/></Relationships>`);
+    files["[Content_Types].xml"] = files["[Content_Types].xml"].replace("</Types>", `<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/></Types>`);
+  }
   const cfb = CFB.utils.cfb_new();
   for (const [p, text] of Object.entries(files)) CFB.utils.cfb_add(cfb, "/" + p, enc.encode(text));
   return new Uint8Array(CFB.write(cfb, { fileType: "zip", type: "array", compression: true }));
