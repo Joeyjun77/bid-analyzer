@@ -179,7 +179,7 @@ async (page) => {
   return { score };
 }
 ```
-이어서 `browser_file_upload`에 위 node 출력의 경로 배열을 넘기고, 끝나기를 기다려 결과를 읽는다:
+이어서 `browser_tabs`(`action: select`)로 **앱 탭을 먼저 고른다** — 지금 탭이 인포21C면 파일 고르기 창이 잡히지 않아 `browser_file_upload`가 "related modal state" 오류로 거절된다. 앱 탭을 고르면 `[File chooser]`가 보인다. 그다음 `browser_file_upload`에 위 node 출력의 경로 배열을 넘기고, 끝나기를 기다려 결과를 읽는다:
 ```js
 async (page) => {
   const app = page.context().pages().find(x => x.url().includes('bid-analyzer-pi.vercel.app')) || page;
@@ -238,4 +238,5 @@ Playwright는 받은 파일 사본을 `.playwright-mcp/` 바로 아래에도 남
 | 앱을 열 때 401 10건, 이어 500 5건 | 오래된 로그인 표 만료 → 다시 시도하는 순간 DB가 밀려 조회 5건이 8초 제한 초과 | 올리기 전 새로 고치고 `bad`가 비었는지 확인 |
 | 입찰서류함 받기 `download.saveAs: canceled` | 화면이 다 열리기 전에 엑셀 버튼을 누름 | `load`까지 기다림 + 1초 + 한 번 재시도 |
 | 버튼을 누른 코드가 결과 없이 끝남 | Playwright가 파일 고르기 창을 붙잡음 | 누르기와 `browser_file_upload`를 나눔 |
+| `browser_file_upload`가 "related modal state" 오류로 거절 (12/16) | 지금 탭이 인포21C라 앱 탭에서 열린 파일 고르기 창이 잡히지 않음 | 넘기기 전에 `browser_tabs` select로 앱 탭을 고름 |
 | `record_prediction_snapshot` 1건 실패(콘솔) | 올릴 때마다 전체 예측(약 1만 1천 건)의 스냅샷을 다시 기록해 호출이 매우 많았음 — 다음 업로드에서 다시 기록되어 빠진 것은 없음 | 앱 수정: 결과가 아직 없는 예측만 기록(`tests/snapshotTargets.test.mjs`). 수집 절차로는 막지 않음 |
