@@ -24,7 +24,7 @@ const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="1"><numFmt numFmtId="17
   [3, 4].map(fill => `<xf numFmtId="0" fontId="0" fillId="${fill}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`).join("") +
   `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="177" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
-// rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), ba(예비기초금액), kXf·lXf·cXf·dXf·gXf·xXf(서식 번호를 직접) }]
+// rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), od(개찰일 글자), ba(예비기초금액), kXf·lXf·cXf·dXf·fXf·gXf·xXf(서식 번호를 직접) }]
 export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false }) {
   const sst = [];
   const si = s => { let i = sst.indexOf(s); if (i < 0) i = sst.push(s) - 1; return i; };
@@ -39,6 +39,7 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
           : c === "B" ? `<c r="B${n}" s="${base}" t="s"><v>${si(r.pn)}</v></c>`
             : c === "C" && r.pnm ? `<c r="C${n}" s="${r.cXf ?? base}" t="s"><v>${si(r.pnm)}</v></c>`
             : c === "D" && r.ag ? `<c r="D${n}" s="${r.dXf ?? base}" t="s"><v>${si(r.ag)}</v></c>`
+            : c === "F" && r.od ? `<c r="F${n}" s="${r.fXf ?? base}" t="s"><v>${si(r.od)}</v></c>`
             : c === "G" && r.ba != null ? `<c r="G${n}" s="${r.gXf ?? base}"><v>${r.ba}</v></c>`
             : c === "K" ? `<c r="K${n}" s="${r.kXf ?? xfOf(r.kPt ?? 14, r.fill)}"><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${r.k}</v></c>`
               : c === "L" && r.l != null ? `<c r="L${n}" s="${r.lXf ?? xfOf(r.lPt ?? 14, r.fill)}"><v>${r.l}</v></c>`

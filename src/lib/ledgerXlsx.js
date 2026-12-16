@@ -21,6 +21,8 @@ const RED = '<color rgb="FFFF0000"/>', BLACK = '<color theme="1"/>';
 // 공고명 끝의 꼬리말(예: "//(고양시)")과 예비기초금액 10억 — 사용자 파일에서 그 칸의 색이 갈리는 기준 (스펙 §3.3)
 const tailTag = s => (String(s ?? "").match(/\/\/\s*\(([^)]*)\)\s*$/) || [])[1] ?? "";
 const BIG_BA = 1e9;
+// 개찰일 칸 색 = 개찰 연도(2025 진한 빨강·2026 연한 빨강 …). 글자 "26-12-07 11:00"의 앞 두 자리, 날짜가 숫자로 든 옛 칸은 null
+const odYear = s => (String(s ?? "").match(/^(\d\d)-\d\d-\d\d/) || [])[1] ?? null;
 // 사용자가 짝/홀 색을 아직 안 칠한 구간의 첫 번호. 이 번호부터는 기존 칸도 칠한다(사용자 결정 2026-12-13). 그 앞의 다른 색은 일부러 둔 것
 const BACKLOG_FROM = { K: 13800, L: 14931 };
 // 새 행의 칸 서식을 고를 때 보는 최근 행 수
@@ -112,7 +114,7 @@ function cellsOf(row, want) {
 }
 const textOf = (c, sst) => (!c || c.raw == null ? null : c.t === "s" ? sst[+c.raw] ?? null : unesc(c.raw));
 const numOf = c => (c && c.raw != null && c.raw !== "" && (c.t == null || c.t === "n") && Number.isFinite(+c.raw) ? +c.raw : null);
-const WANT = new Set(["A", "B", "C", "D", "G", "K", "L"]);
+const WANT = new Set(["A", "B", "C", "D", "F", "G", "K", "L"]);
 
 // 돌려주는 값: { skipped } | { info, pns, notReady, notComputable, xml(바뀐 것이 없으면 null) }
 // resizeFrom: 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 새 행처럼 다시 맞춘다(손으로 붙여 넣어 크기를 안 맞춘 행, 2026-12-14)
@@ -135,7 +137,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     if (row.r === 1) continue;
     const cs = cellsOf(row, WANT), pn = (textOf(cs.B, sst) || "").trim(), l = numOf(cs.L);
     if (pn) have.add(pn);
-    if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l, ag: squash(textOf(cs.D, sst)), c: textOf(cs.C, sst), g: numOf(cs.G) });
+    if (pn && l != null) data.push({ row, cs, pn, seq: numOf(cs.A), k: numOf(cs.K), l, ag: squash(textOf(cs.D, sst)), c: textOf(cs.C, sst), f: textOf(cs.F, sst), g: numOf(cs.G) });
   }
   const tmpl = data.reduce((a, b) => (b.seq != null && (!a || b.seq > a.seq) ? b : a), null); // 번호가 가장 큰 행 = 가장 최근에 넣은 행
   if (!tmpl) return { skipped: "번호와 발주처사정율이 있는 자료 행이 없습니다" };
@@ -169,10 +171,10 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const sizeOf = (col, v) => fontSizeFor(cnt[col].get(rateBucket3(v)));
 
   // 채움색: 칸마다 "같은 갈래"의 기존 칸에서 가장 많이 쓰인 채움을 고른다(본보기 행 하나의 색을 베끼면 어긋난다).
-  // 갈래 = 사정율은 소수 첫째 자리 짝/홀, 발주처는 이름, 공고명은 꼬리말, 예비기초금액은 10억 이상 여부. null이면 가를 수 없는 칸
-  const kinds = (c, ag, g, k, l) => ({ C: tailTag(c), D: ag || null, G: g == null ? null : g >= BIG_BA, K: k == null ? null : oddTenth(k), L: oddTenth(l) });
+  // 갈래 = 사정율은 소수 첫째 자리 짝/홀, 발주처는 이름, 공고명은 꼬리말, 개찰일은 연도, 예비기초금액은 10억 이상 여부. null이면 가를 수 없는 칸
+  const kinds = (c, ag, g, k, l, f) => ({ C: tailTag(c), D: ag || null, F: odYear(f), G: g == null ? null : g >= BIG_BA, K: k == null ? null : oddTenth(k), L: oddTenth(l) });
   const votes = new Map();
-  for (const d of data) for (const [col, kind] of Object.entries(kinds(d.c, d.ag, d.g, d.k, d.l))) {
+  for (const d of data) for (const [col, kind] of Object.entries(kinds(d.c, d.ag, d.g, d.k, d.l, d.f))) {
     const cell = d.cs[col];
     if (kind == null || !cell) continue;
     const key = col + "|" + kind, m = votes.get(key) || votes.set(key, new Map()).get(key), f = styles.fillOf(cell.s ?? 0);
@@ -181,6 +183,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   // 그 갈래의 기존 칸이 없으면: 사정율은 본보기 행 색(null), 나머지는 색 없음(0) — 처음 보는 발주처에 남의 색을 입히지 않는다
   const fillFor = (col, kind) => [...(votes.get(col + "|" + kind) || [])].reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0] ?? (col === "K" || col === "L" ? null : 0);
 
+  const yearColored = [...votes.keys()].some(k => k.startsWith("F|")); // 개찰일이 글자로 든 칸이 하나도 없으면 연도 색 규칙이 없는 파일
   // 글자색: 같은 구간에 같은 발주처가 2건 이상이면 발주처사정율을 빨강으로. 새 행이 낀 묶음만 본다
   const pair = new Map(), pairKey = (l, ag) => (ag ? rateBucket3(l) + "|" + ag : null);
   for (const f of fresh) { const key = pairKey(f.l, squash(f.r.ag)); if (key) pair.set(key, (pair.get(key) || 0) + 1); }
@@ -213,11 +216,18 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
     const ns = styles.variant(c.s ?? 0, null, fill, null, fmt);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
+  // 개찰일: 앱 번호대의 칸은 그 연도의 색으로(앱이 넣은 181행이 2025년 색을 베꼈다, 2026-12-16). 그 연도의 칸이 없으면 그대로
+  for (const d of data) {
+    const c = d.cs.F, y = odYear(d.f);
+    if (!c || resizeFrom == null || !(d.seq >= resizeFrom) || !votes.has("F|" + y)) continue;
+    const ns = styles.variant(c.s ?? 0, null, fillFor("F", y));
+    if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
+  }
 
   if (!fresh.length && !info.bumped) return { info, pns: [], notReady, notComputable, xml: null }; // 다시 맞출 칸이 이미 다 맞다
 
   // 새 행: 행 속성은 본보기 행, 칸 서식은 최근 행들에서 가장 많이 쓰인 모양(같으면 번호가 큰 쪽)의 가장 최근 칸.
-  // 본보기 한 행이 예외 서식이면 새 행이 모두 따라가서다(2026-12-16). 사정율 두 칸의 크기·채움·글자색, 공고명·발주처·예비기초금액의 채움은 위 규칙대로
+  // 본보기 한 행이 예외 서식이면 새 행이 모두 따라가서다(2026-12-16). 사정율 두 칸의 크기·채움·글자색, 공고명·발주처·개찰일·예비기초금액의 채움은 위 규칙대로
   const tally = {};
   for (const d of data.filter(x => x.seq != null).sort((a, b) => a.seq - b.seq).slice(-RECENT))
     for (const [col, c] of Object.entries(cellsOf(d.row))) {
@@ -236,10 +246,10 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   let seq = tmpl.seq, n = last.r;
   const rowsXml = fresh.map(({ r, k, l }) => {
     n++; seq++;
-    const p = (r.ar1_text || "").indexOf("("), kd = kinds(r.pn, squash(r.ag), r.ba, k, l);
+    const p = (r.ar1_text || "").indexOf("("), kd = kinds(r.pn, squash(r.ag), r.ba, k, l, r.od);
     const tint = col => styles.variant(tS[col]?.s ?? 0, null, fillFor(col, kd[col]));
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
-      num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od),
+      num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od, kd.F == null || !yearColored ? undefined : tint("F")),
       num("G", n, r.ba, styles.variant(tS.G?.s ?? 0, null, fillFor("G", kd.G), null, commaFor(tS.G?.s ?? 0))), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
       `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
       `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
@@ -258,11 +268,11 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const nb = parts.join("");
   const nh = head.replace(/<dimension ref="([A-Z]+\d+:[A-Z]+)(\d+)"\/>/, (s, a, b) => (+b >= lastNew ? s : `<dimension ref="${a}${lastNew}"/>`));
 
-  // 자체 점검: 걷어 낸 자리 밖의 행은 G·K·L 서식 번호 말고 글자 하나 달라지면 안 된다
+  // 자체 점검: 걷어 낸 자리 밖의 행은 F·G·K·L 서식 번호 말고 글자 하나 달라지면 안 된다
   const fail = why => { throw new Error(`자체 점검 실패('${name}' 시트): ${why} — 파일을 만들지 않았습니다`); };
   const after = new Map(scanRows(nb).map(x => [x.r, x]));
   const gone = new Set(overlap.map(x => x.r));
-  const loose = s => s.replace(/(<c r="[GKL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
+  const loose = s => s.replace(/(<c r="[FGKL]\d+")([^>]*?)\s*\bs="\d+"/g, "$1$2");
   if (after.size !== rows.length - overlap.length + fresh.length) fail("행 수가 맞지 않습니다");
   for (const x of rows) if (!gone.has(x.r) && loose(after.get(x.r)?.xml ?? "") !== loose(x.xml)) fail(x.r + "행이 달라졌습니다");
   fresh.forEach((f, i) => { if (textOf(cellsOf(after.get(first + i) || { inner: "" }, WANT).B, sst) !== f.r.pn_no) fail((first + i) + "행에 새 행이 없습니다"); });

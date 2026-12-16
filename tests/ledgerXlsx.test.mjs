@@ -439,3 +439,33 @@ test("10억 이상 예비기초금액 칸에 색이 없으면 그 파일의 10�
     assert.equal(numFmtOf(bytes, s.get(5).G.s), 0, name + ": 색만 바꾸고 형식은 그대로(앱 번호대가 아니다)");
   }
 });
+
+// ── 개찰일 칸 색 = 개찰 연도(2025 진한 빨강·2026 연한 빨강 …, 사용자 파일 2026-12-16). 앱이 넣은 181행이 가장 최근 칸의 2025년 색을 베꼈다
+const OD = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4129, l: 100.2311, od: "25-11-03 11:00", fXf: XF_YELLOW },
+  { seq: 2, pn: "R26BK00000002-000", k: 100.6708, l: 99.8911, od: "26-01-05 11:00", fXf: XF_ORANGE },
+  { seq: 3, pn: "R26BK00000003-000", k: 99.9371, l: 100.9712, od: "26-02-02 11:00", fXf: XF_ORANGE },
+  { seq: 4, pn: "R26BK00000004-000", k: 99.2364, l: 99.2347, od: "26-03-03 11:00", fXf: XF_ORANGE },
+  { seq: 5, pn: "R26BK00000005-000", k: 99.5364, l: 99.5347, od: "26-12-07 11:00", fXf: XF_YELLOW }, // 앱이 넣은 행: 2025년 색이 잘못 들어감
+  { seq: 6, pn: "R26BK00000006-000", k: 99.7364, l: 99.7347, od: "26-12-08 11:00", fXf: XF_YELLOW },
+];
+const odFile = makeFakeXlsx({ rows: OD });
+
+test("새 행의 개찰일 칸 색은 가장 최근 칸이 아니라 같은 연도 칸에서 가장 많이 쓰인 색, 처음 보는 연도는 색 없음", async () => {
+  const y27 = led("R26BK00000010-000", { od: "27-01-05 11:00", od_date: "2027-01-05" });
+  const { bytes } = await appendLedgerRows(odFile, [L, y27]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    assert.deepEqual([s.get(8).B.v, s.get(9).B.v], [L.pn_no, y27.pn_no], name + " 준비");
+    assert.deepEqual([8, 9].map(r => fillRgbOf(bytes, s.get(r).F.s)), [ORANGE, null], name);
+    assert.deepEqual([6, 7].map(r => fillRgbOf(bytes, s.get(r).F.s)), ["FFFFFF00", "FFFFFF00"], name + ": 앱 번호대가 없으면 기존 칸은 그대로");
+  }
+});
+
+test("이어 쓰기: 앱 번호대의 기존 개찰일 칸도 그 연도의 색으로, 그 앞은 그대로", async () => {
+  const { bytes } = await appendLedgerRows(odFile, [viaApp(5, "R26BK00000005-000"), viaApp(6, "R26BK00000006-000"), viaApp(7, L.pn_no)]);
+  for (const name of [MAIN, SUB]) {
+    const s = readSheet(bytes, name);
+    assert.deepEqual([2, 3, 6, 7, 8].map(r => fillRgbOf(bytes, s.get(r).F.s)), ["FFFFFF00", ORANGE, ORANGE, ORANGE, ORANGE], name);
+  }
+});
