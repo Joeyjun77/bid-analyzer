@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx/xlsx.mjs";
 import { fontSizeFor, rateBucket3, appendLedgerRows } from "../src/lib/ledgerXlsx.js";
 import { firstPlaceRate, SEED_HEADER } from "../src/lib/myLedger.js";
-import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, XF_YELLOW, XF_BLUE, XF_ORANGE, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
+import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
 
 const ROWS = [
   { seq: 1, pn: "R26BK00000001-000", k: 100.4729, l: 100.4717 },
@@ -22,7 +22,22 @@ const MAIN = "기초자료", SUB = "발주처사정율정리";
 
 test("준비: 새 행의 1등투찰율은 100.472 구간", () => assert.equal(rateBucket3(firstPlaceRate(L)), 100472));
 test("크기 표", () => assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 40].map(fontSizeFor), [8, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 50, 50]));
-test("구간은 버림", () => assert.deepEqual([100.4719999, 100.472, 99.9999, 100.471].map(rateBucket3), [100471, 100472, 99999, 100471]));
+// 1등투찰율은 수식 값이라 소수점 뒤가 길다. 화면(0.0000)에 보이는 4자리로 반올림한 뒤 버린다(2026-12-16, 사용자 파일은 화면 값으로 셌다)
+test("구간은 화면에 보이는 4자리로 반올림한 값의 버림", () => assert.deepEqual([100.4719999, 100.47194, 100.472, 99.9999, 100.471].map(rateBucket3), [100472, 100471, 100472, 99999, 100471]));
+
+// 시트의 모든 1등투찰율 칸 글자 크기가 "시트 전체에서 같은 구간 건수" 규칙과 같은지
+const kOff = (bytes, name) => {
+  const rows = [...readSheet(bytes, name).values()].filter(r => typeof r.A?.v === "number" && typeof r.K?.v === "number");
+  const cnt = new Map();
+  for (const r of rows) cnt.set(rateBucket3(r.K.v), (cnt.get(rateBucket3(r.K.v)) || 0) + 1);
+  return rows.filter(r => ptOf(bytes, r.K.s) !== fontSizeFor(cnt.get(rateBucket3(r.K.v)))).map(r => r.A.v);
+};
+const kChanged = (bytes, src, name) => { const s = readSheet(bytes, name), o = readSheet(src, name); return [...o.keys()].filter(r => o.get(r).K?.v != null && s.get(r)?.K?.s !== o.get(r).K.s).length; };
+test("1등투찰율 글자 크기는 시트 전체를 건수대로 맞춘다(새 행이 없는 구간·예전 번호도)", async () => {
+  assert.notDeepEqual(kOff(base, MAIN), [], "준비: 원본에는 규칙과 다른 칸이 있다");
+  const { bytes } = await appendLedgerRows(base, [L]);
+  for (const name of [MAIN, SUB]) assert.deepEqual(kOff(bytes, name), [], name);
+});
 
 test("새 행은 마지막 값 있는 행 다음, 빈 서식 행 자리에", async () => {
   const { bytes, report } = await appendLedgerRows(base, [L]);
@@ -40,23 +55,36 @@ test("새 행은 마지막 값 있는 행 다음, 빈 서식 행 자리에", asy
   assert.deepEqual(report.sheets.map(s => [s.name, s.added, s.firstRow, s.lastRow, s.skipped]), [[MAIN, 1, 4, 4, null], [SUB, 1, 4, 4, null]]);
 });
 
-test("새 행의 서식은 번호가 가장 큰 행을 따른다(색 규칙이 있는 칸의 색은 따로 정한다)", async () => {
+test("새 행의 서식은 최근 행에서 가장 많이 쓰인 모양을, 같으면 번호가 가장 큰 행을 따른다(색 규칙이 있는 칸의 색은 따로 정한다)", async () => {
   const { bytes } = await appendLedgerRows(base, [L]);
   const s = readSheet(bytes, MAIN), o = readSheet(base, MAIN);
   for (const c of ["A", "B", "E", "F", "H", "W", "X"]) assert.equal(s.get(4)[c].s, o.get(3)[c].s, c);
   assert.match(entryText(bytes, sheetFile(bytes, MAIN)), /<row r="4" spans="1:25" ht="20.25" customHeight="1">/);
 });
 
-test("같은 구간의 기존 칸도 새 크기, 채움색은 그대로, 다른 구간은 그대로", async () => {
+test("같은 구간의 기존 칸도 새 크기, 채움색은 그대로, 발주처사정율의 다른 구간은 그대로", async () => {
   const { bytes, report } = await appendLedgerRows(base, [L]);
   const s = readSheet(bytes, MAIN), o = readSheet(base, MAIN);
   // L 구간 100.471: 기존 2건 + 새 1건 = 3건 → 9pt
   assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 9]);
   assert.deepEqual([2, 3].map(r => fillOf(bytes, s.get(r).L.s)), [2, 3].map(r => fillOf(base, o.get(r).L.s)));
-  // K 구간 100.472: 기존 1건 + 새 1건 = 2건 → 8pt. 99.100 구간은 새 행이 없어 14pt 그대로
-  assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).K.s)), [8, 14, 8]);
-  assert.equal(s.get(3).K.s, o.get(3).K.s);
-  assert.equal(report.sheets[0].bumped, 3); // L2, L3, K2
+  // K 구간 100.472: 기존 1건 + 새 1건 = 2건 → 8pt. 99.100 구간도 1건 → 8pt(1등투찰율은 시트 전체를 맞춘다)
+  assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).K.s)), [8, 8, 8]);
+  assert.equal(report.sheets[0].bumped, 4); // L2, L3, K2, K3
+});
+
+// 2026-12-16 실제 파일: 번호가 가장 큰 행만 발주처사정율 숫자 형식이 "일반"·업체명이 가운데 정렬이라, 새 행 152건이 모두 그 예외를 따라갔다
+test("번호가 가장 큰 행 한 줄만 서식이 달라도 새 행은 최근 행 대부분의 서식을 따른다", async () => {
+  const rows = [1, 2, 3].map(seq => ({ seq, pn: `R26BK0000000${seq}-000`, k: 99.1 + seq / 100, l: 99.2 + seq / 100 }));
+  rows.push({ seq: 4, pn: "R26BK00000004-000", k: 99.5, l: 99.6, lXf: XF_ODD, xXf: XF_ODD });
+  const src = makeFakeXlsx({ rows });
+  const { bytes } = await appendLedgerRows(src, [L]);
+  for (const name of [MAIN, SUB]) {
+    const r = readSheet(bytes, name).get(6);
+    assert.equal(r.B.v, "R26BK00000009-000", name + " 준비: 새 행");
+    assert.equal(r.X.s, 0, name + ": 업체명은 대부분의 행 서식(0)");
+    assert.equal(numFmtOf(bytes, r.L.s), 0, name + ": 발주처사정율 숫자 형식은 대부분의 행(0)");
+  }
 });
 
 // 사용자 파일의 색 규칙: 사정율 칸 채움색은 소수 첫째 자리가 짝수냐 홀수냐로 갈린다(K 파랑/주황, 최근 1,405행 전부)
@@ -94,7 +122,7 @@ test("같은 구간에 같은 발주처가 또 있으면 발주처사정율 글�
     assert.equal(fontColorOf(bytes, s.get(6).K.s), "theme1", "1등투찰율 칸은 색을 바꾸지 않는다");
     for (const r of [2, 3, 5]) assert.equal(s.get(r).L.s, o.get(r).L.s, name + ": 다른 구간의 칸 " + r + "행");
   }
-  assert.equal(report.sheets[0].bumped, 1); // L4(크기·색). K는 새 구간이라 기존 칸 없음
+  assert.equal(report.sheets[0].bumped, 1 + kChanged(bytes, band, MAIN)); // L4(크기·색) + 시트 전체를 맞춘 1등투찰율 칸
 });
 
 test("같은 구간이어도 발주처가 다르거나 비어 있으면 빨강이 아니다", async () => {
@@ -155,14 +183,16 @@ test("밀린 기존 사정율 칸(1등투찰율 13800번·발주처사정율 149
     const s = readSheet(bytes, name), o = readSheet(src, name), YELLOW = "FFFFFF00";
     const got = [10, 11, 12, 13].map(r => [s.get(r).A.v, fillRgbOf(bytes, s.get(r).K.s), fillRgbOf(bytes, s.get(r).L.s)]);
     assert.deepEqual(got, [[13799, YELLOW, YELLOW], [13800, BLUE, YELLOW], [14930, ORANGE, YELLOW], [14931, ORANGE, ORANGE]], name);
-    assert.deepEqual([ptOf(bytes, s.get(13).K.s), ptOf(bytes, s.get(13).L.s)], [14, 14], name + ": 새 행이 없는 구간의 글자 크기는 그대로");
-    for (const r of [2, 5, 10]) for (const c of ["K", "L"]) assert.equal(s.get(r)[c].s, o.get(r)[c].s, name + ": " + c + r);
+    assert.deepEqual([ptOf(bytes, s.get(13).K.s), ptOf(bytes, s.get(13).L.s)], [8, 14], name + ": 1등투찰율은 시트 전체 건수대로(99.312 구간 2건 → 8pt), 발주처사정율은 새 행이 없는 구간이라 그대로");
+    for (const r of [2, 5, 10]) assert.equal(s.get(r).L.s, o.get(r).L.s, name + ": L" + r);
+    for (const r of [2, 5, 10]) assert.equal(fillOf(bytes, s.get(r).K.s), fillOf(src, o.get(r).K.s), name + ": 13800번 앞 1등투찰율 채움은 그대로 " + r + "행");
+    assert.deepEqual(kOff(bytes, name), [], name + ": 1등투찰율 크기는 모두 건수대로");
   }
 });
 
 test("없는 크기의 서식은 추가되고 개수 표기도 맞다", async () => {
   const before = styleCounts(base), after = styleCounts((await appendLedgerRows(base, [L])).bytes);
-  assert.deepEqual([before.fonts, before.xfs], [3, 8]);
+  assert.deepEqual([before.fonts, before.xfs], [3, 9]);
   assert.equal(after.fonts, 4); // 9pt 하나
   assert.ok(after.xfs > before.xfs);
   assert.deepEqual([after.fontsAttr, after.xfsAttr], [after.fonts, after.xfs]);
@@ -314,10 +344,10 @@ test("다시 맞추기: 그 번호부터의 기존 행은 발주처사정율 크
     const s = readSheet(bytes, name), o = readSheet(pasted, name);
     assert.deepEqual([2, 5, 6, 7].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 8, 9], name + ": 100.449 구간 3건 → 9pt(예전 칸 포함), 98.200 구간 1건 → 8pt");
     for (const r of [3, 4]) assert.equal(s.get(r).L.s, o.get(r).L.s, name + ": 그 번호 앞의 다른 구간 " + r + "행");
-    for (const r of [2, 3, 4, 5, 6, 7]) assert.equal(s.get(r).K.s, o.get(r).K.s, name + ": 1등투찰율 칸은 그대로 " + r + "행");
+    assert.deepEqual(kOff(bytes, name), [], name + ": 1등투찰율은 시트 전체를 건수대로");
     assert.equal(s.size, o.size, name + ": 행 수 그대로");
   }
-  assert.deepEqual([report.added, report.sheets.map(x => [x.added, x.bumped, x.firstRow])], [0, [[0, 4, null], [0, 4, null]]]); // L2·L5·L6·L7
+  assert.deepEqual([report.added, report.sheets.map(x => [x.added, x.bumped, x.firstRow])], [0, [MAIN, SUB].map(n => [0, 4 + kChanged(bytes, pasted, n), null])]); // L2·L5·L6·L7 + 1등투찰율
 });
 
 test("다시 맞추기: 그 번호부터의 행이 낀 같은 발주처·같은 구간 묶음은 빨강, 예전 행끼리의 묶음은 그대로", async () => {
@@ -333,7 +363,8 @@ test("다시 맞추기만 할 때는 밀린 번호대의 채움색을 바꾸지 
   const { bytes } = await appendLedgerRows(src, [], { resizeFrom: 14932 });
   const s = readSheet(bytes, MAIN), o = readSheet(src, MAIN);
   assert.deepEqual([10, 11].map(r => [ptOf(bytes, s.get(r).L.s), fillRgbOf(bytes, s.get(r).L.s)]), [[8, "FFFFFF00"], [8, "FFFFFF00"]], "크기만 2건 → 8pt, 노랑은 그대로");
-  for (const r of [10, 11]) assert.equal(s.get(r).K.s, o.get(r).K.s, "K" + r);
+  for (const r of [10, 11]) assert.equal(fillRgbOf(bytes, s.get(r).K.s), "FFFFFF00", "1등투찰율 노랑도 그대로 K" + r);
+  assert.deepEqual(kOff(bytes, MAIN), [], "1등투찰율 크기는 건수대로");
 });
 
 test("다시 맞출 행이 없으면 파일을 그대로 돌려준다", async () => {
@@ -364,7 +395,7 @@ test("이어 쓰기: 앱으로 처음 들어온 번호부터의 기존 행은 �
 test("이어 쓰기: 새 행이 없어도 앱 번호대의 크기가 안 맞으면 맞춘 파일을 돌려준다", async () => {
   const { bytes, report } = await appendLedgerRows(pasted, APP_ERA);
   assert.notEqual(bytes, pasted);
-  assert.deepEqual([report.added, report.sheets.map(x => x.bumped)], [0, [4, 4]]);
+  assert.deepEqual([report.added, report.sheets.map(x => x.bumped)], [0, [MAIN, SUB].map(n => 4 + kChanged(bytes, pasted, n))]);
 });
 
 test("이어 쓰기: 대장에 기준 파일에서 온 행뿐이면 기존 행의 크기를 건드리지 않는다", async () => {

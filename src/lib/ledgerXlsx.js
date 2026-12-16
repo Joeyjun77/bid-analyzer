@@ -13,7 +13,8 @@ const UNSUPPORTED = "이 파일의 압축 형식은 이어 쓰기를 지원하�
 // 사정율 칸 글자 크기 = 그 시트에서 같은 0.001 구간에 든 건수 (사용자 파일에서 역산한 규칙, 스펙 §3.3)
 const SIZES = [8, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48];
 export const fontSizeFor = n => (n >= 17 ? 50 : SIZES[Math.max(n, 1) - 1]);
-export const rateBucket3 = v => Math.floor(v * 1000 + 1e-7); // 버림. 1e-7은 100.472가 100471.999…로 떨어지는 것을 막는다
+// 화면(0.0000)에 보이는 4자리로 반올림한 뒤 0.001 버림. 1등투찰율은 수식 값이라 소수점 뒤가 길다(2026-12-16). 1e-7은 100.472가 100471.999…로 떨어지는 것을 막는다
+export const rateBucket3 = v => Math.floor(Math.round(v * 1e4) / 10 + 1e-7);
 // 사정율 칸 채움색 = 소수 첫째 자리가 짝수냐 홀수냐(0.1 단위 띠). 색 자체는 그 파일에서 많이 쓰인 것을 따른다 (스펙 §3.3)
 const oddTenth = v => Math.floor(v * 10 + 1e-7) & 1;
 const RED = '<color rgb="FFFF0000"/>', BLACK = '<color theme="1"/>';
@@ -22,6 +23,8 @@ const tailTag = s => (String(s ?? "").match(/\/\/\s*\(([^)]*)\)\s*$/) || [])[1] 
 const BIG_BA = 1e9;
 // 사용자가 짝/홀 색을 아직 안 칠한 구간의 첫 번호. 이 번호부터는 기존 칸도 칠한다(사용자 결정 2026-12-13). 그 앞의 다른 색은 일부러 둔 것
 const BACKLOG_FROM = { K: 13800, L: 14931 };
+// 새 행의 칸 서식을 고를 때 보는 최근 행 수
+const RECENT = 200;
 
 const dec = new TextDecoder(), enc = new TextEncoder();
 const ENT = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
@@ -49,6 +52,8 @@ function openStyles(xml) {
   const xfAt = s => { const xf = xfs[s]; if (!xf) throw new Error("서식 번호 " + s + "가 서식 표에 없습니다"); return xf; };
   return {
     fillOf: s => +(attr(xfAt(s), "fillId") ?? 0),
+    // 글자 크기·글자색·채움을 뺀 서식 모양(숫자 형식·글꼴 이름·테두리·정렬 등). 같은 모양이면 같은 칸 서식으로 본다
+    shapeOf: s => { const xf = xfAt(s); return xf.replace(/\s(fontId|fillId|applyFill)="[^"]*"/g, "") + (fonts[+(attr(xf, "fontId") ?? 0)] ?? "").replace(/<(sz|color)\b[^>]*\/>/g, ""); },
     // base 서식에서 글자 크기(pt, null이면 그대로), 채움(fillId, null이면 그대로), 글자색(red: true 빨강 · false 빨강이면 검정으로 · null 그대로)만 바꾼 서식 번호
     variant(base, pt, fillId = null, red = null) {
       const key = base + ":" + pt + ":" + fillId + ":" + red;
@@ -154,7 +159,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   const inc = (col, v) => { const b = rateBucket3(v); cnt[col].set(b, (cnt[col].get(b) || 0) + 1); return b; };
   for (const d of data) { if (d.k != null) inc("K", d.k); inc("L", d.l); }
   for (const f of fresh) { touched.K.add(inc("K", f.k)); touched.L.add(inc("L", f.l)); }
-  for (const d of redo) touched.L.add(rateBucket3(d.l)); // 1등투찰율은 손으로 맞춰 둔 칸이라 건드리지 않는다
+  for (const d of redo) touched.L.add(rateBucket3(d.l)); // 1등투찰율은 아래에서 시트 전체를 맞춘다
   const sizeOf = (col, v) => fontSizeFor(cnt[col].get(rateBucket3(v)));
 
   // 채움색: 칸마다 "같은 갈래"의 기존 칸에서 가장 많이 쓰인 채움을 고른다(본보기 행 하나의 색을 베끼면 어긋난다).
@@ -182,15 +187,23 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom) {
   for (const d of data) for (const col of ["K", "L"]) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
     if (v == null) continue;
-    const pt = touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
+    // 1등투찰율 크기는 시트 전체를 건수대로(사용자 결정 2026-12-16 — 손으로 맞춘 예전 칸도 44%가 건수보다 작게 밀려 있었다)
+    const pt = col === "K" || touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && d.seq >= BACKLOG_FROM[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
     const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
 
   if (!fresh.length && !info.bumped) return { info, pns: [], notReady, notComputable, xml: null }; // 다시 맞출 칸이 이미 다 맞다
 
-  // 새 행: 본보기 행의 행 속성과 칸 서식을 그대로 쓴다(사정율 두 칸의 크기·채움·글자색, 공고명·발주처·예비기초금액의 채움만 위 규칙대로)
-  const tS = cellsOf(tmpl.row);
+  // 새 행: 행 속성은 본보기 행, 칸 서식은 최근 행들에서 가장 많이 쓰인 모양(같으면 번호가 큰 쪽)의 가장 최근 칸.
+  // 본보기 한 행이 예외 서식이면 새 행이 모두 따라가서다(2026-12-16). 사정율 두 칸의 크기·채움·글자색, 공고명·발주처·예비기초금액의 채움은 위 규칙대로
+  const tally = {};
+  for (const d of data.filter(x => x.seq != null).sort((a, b) => a.seq - b.seq).slice(-RECENT))
+    for (const [col, c] of Object.entries(cellsOf(d.row))) {
+      const m = tally[col] || (tally[col] = new Map()), key = styles.shapeOf(c.s ?? 0);
+      m.set(key, { n: (m.get(key)?.n || 0) + 1, s: c.s, seq: d.seq });
+    }
+  const tS = Object.fromEntries(Object.entries(tally).map(([col, m]) => [col, [...m.values()].reduce((a, b) => (b.n > a.n || (b.n === a.n && b.seq > a.seq) ? b : a))]));
   const sAttr = (col, s = tS[col]?.s) => (s == null ? "" : ` s="${s}"`);
   const num = (col, n, v, s) => (v == null ? `<c r="${col}${n}"${sAttr(col, s)}/>` : `<c r="${col}${n}"${sAttr(col, s)}><v>${v}</v></c>`);
   const str = (col, n, v, s) => {

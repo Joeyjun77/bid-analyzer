@@ -8,6 +8,7 @@ const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
 const PTS = [14, 8, 16]; // 글꼴 0·1·2. 칸 서식 번호 = 글꼴번호*2 + (채움 있으면 1)
 const xfOf = (pt, fill) => PTS.indexOf(pt) * 2 + (fill ? 1 : 0);
 export const XF_YELLOW = 1, XF_BLUE = 6, XF_ORANGE = 7; // 14pt + 노랑(채움 2)·파랑(채움 3)·주황(채움 4). 행의 kXf·lXf 등으로 고른다
+export const XF_ODD = 8; // 14pt, 숫자 형식 4(#,##0.00)·가운데 정렬 — 한 행만 다른 예외 서식
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const XMLH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -17,12 +18,12 @@ const STYLES = XMLH + `<styleSheet ${NS}><fonts count="3">` +
   PTS.map(pt => `<font><sz val="${pt}"/><color theme="1"/><name val="맑은 고딕"/><family val="2"/></font>`).join("") +
   `</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill>` +
   ["FFDCE6F2", "FFFDEADB"].map(c => `<fill><patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill></fill>`).join("") + `</fills>` +
-  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">` +
+  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9">` +
   PTS.flatMap((_, f) => [0, 2].map(fill => `<xf numFmtId="0" fontId="${f}" fillId="${fill}" borderId="0" xfId="0" applyFont="1"${fill ? ' applyFill="1"' : ""}/>`)).join("") +
   [3, 4].map(fill => `<xf numFmtId="0" fontId="0" fillId="${fill}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`).join("") +
-  `</cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
-// rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), ba(예비기초금액), kXf·lXf·cXf·dXf·gXf(서식 번호를 직접) }]
+// rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), ba(예비기초금액), kXf·lXf·cXf·dXf·gXf·xXf(서식 번호를 직접) }]
 export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false }) {
   const sst = [];
   const si = s => { let i = sst.indexOf(s); if (i < 0) i = sst.push(s) - 1; return i; };
@@ -40,7 +41,7 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
             : c === "G" && r.ba != null ? `<c r="G${n}" s="${r.gXf ?? base}"><v>${r.ba}</v></c>`
             : c === "K" ? `<c r="K${n}" s="${r.kXf ?? xfOf(r.kPt ?? 14, r.fill)}"><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${r.k}</v></c>`
               : c === "L" && r.l != null ? `<c r="L${n}" s="${r.lXf ?? xfOf(r.lPt ?? 14, r.fill)}"><v>${r.l}</v></c>`
-                : `<c r="${c}${n}" s="${base}"/>`).join("") + `</row>`);
+                : `<c r="${c}${n}" s="${c === "X" ? r.xXf ?? base : base}"/>`).join("") + `</row>`);
     }
     if (tailNote) { n++; out.push(`<row r="${n}" spans="1:25"><c r="C${n}" s="0" t="inlineStr"><is><t>메모</t></is></c></row>`); }
     const lastValue = n;
@@ -111,10 +112,11 @@ function styleTables(bytes) {
   const xml = entryText(bytes, "xl/styles.xml");
   const fonts = xml.match(/<fonts[^>]*>([\s\S]*?)<\/fonts>/)[1].match(/<font>[\s\S]*?<\/font>/g);
   const fills = xml.match(/<fills[^>]*>([\s\S]*?)<\/fills>/)[1].match(/<fill>[\s\S]*?<\/fill>/g);
-  const xfs = xml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf [^>]*\/>/g);
+  const xfs = xml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1].match(/<xf [^>]*\/>|<xf [^>]*>[\s\S]*?<\/xf>/g);
   return { xml, fonts, fills, xfs };
 }
 export const ptOf = (bytes, s) => { const { fonts, xfs } = styleTables(bytes); return +fonts[+xfs[s].match(/fontId="(\d+)"/)[1]].match(/<sz val="([\d.]+)"/)[1]; };
+export const numFmtOf = (bytes, s) => +styleTables(bytes).xfs[s].match(/numFmtId="(\d+)"/)[1];
 export const fillOf = (bytes, s) => +styleTables(bytes).xfs[s].match(/fillId="(\d+)"/)[1];
 export const styleCounts = bytes => { const { xml, fonts, xfs } = styleTables(bytes); return { fonts: fonts.length, xfs: xfs.length, fontsAttr: +xml.match(/<fonts count="(\d+)"/)[1], xfsAttr: +xml.match(/<cellXfs count="(\d+)"/)[1] }; };
 // 채움색·글자색을 색 이름으로: "FFDCE6F2" 같은 rgb, 없으면 null / 테마 색은 "theme1"
