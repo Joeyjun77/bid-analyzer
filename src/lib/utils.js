@@ -874,7 +874,7 @@ export function recommendBid1st(bid,context,options){
 
   // Step 3: Monte Carlo는 2단계 (1단계 noop)
 
-  // Step 4: Grid search 0.0001% 정밀도
+  // Step 4: 0.0001% 격자에서 최대점 찾기
   const xpC=(adj)=>ba*(1+adj/100);
   // V2_DOMAIN_RULES_CHECK #1-b: 자사 유효 낙찰하한율 (context.ownScore 디폴트 20=만점)
   const effFr=calcEffectiveFloorRate(at,fr,context?.ownScore);
@@ -894,14 +894,15 @@ export function recommendBid1st(bid,context,options){
 
   const startAdj=mean-opt.gridRange;
   const endAdj=mean+opt.gridRange;
-  let bestAdj=mean,bestProb=-1;
-  for(let adj=startAdj;adj<=endAdj;adj+=opt.gridStep){
-    const fs=floorSafeC(adj);
-    const wp=calcWinProb(adj,mean,effStd,fs);
-    // tie-break: mean에 가까운 쪽 우선
-    if(wp>bestProb||(wp===bestProb&&Math.abs(adj-mean)<Math.abs(bestAdj-mean))){
-      bestProb=wp;bestAdj=adj;
-    }
+  // 1위 확률 4Φ(1−Φ)는 mean에서 멀수록 작아진다 → 자격이 되는 격자점 중 mean에 가장 가까운 점이 최대점(하나도 없으면 그냥 mean에 가장 가까운 점).
+  // 격자점은 누적 덧셈으로 만든다 — 곱셈으로 바꾸면 끝자리가 달라져 투찰금이 1원 달라질 수 있다.
+  let adj=startAdj;
+  while(adj+opt.gridStep<mean)adj+=opt.gridStep; // 왼쪽의 먼 점은 답이 될 수 없어 판정 없이 지나간다
+  let bestAdj=mean,bestGap=Infinity,bestSafe=false;
+  for(;adj<=endAdj;adj+=opt.gridStep){
+    const fs=floorSafeC(adj),gap=Math.abs(adj-mean);
+    if(fs===bestSafe?gap<bestGap:fs){bestAdj=adj;bestGap=gap;bestSafe=fs}
+    if(bestSafe&&adj>mean)break;
   }
 
   const r4=(v)=>Math.round(v*10000)/10000;
