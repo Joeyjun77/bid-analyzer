@@ -179,7 +179,7 @@ SELECT * FROM evaluate_model_release(
 > - 되돌리기(다시 안착안으로): `recommendMain` 본문을 `recommendV2` Mode B 호출로 복원(git revert) + 개찰 전 대기 행의 `bid1st_v2_*`를 비워 자동채움.
 >
 > **재기준화 (핵심 영역 '고양시' 정의 → 기관 마스터, 2026-11-18, 사용자 결정 D2~D4)**: 고양시 판정 집단은 `p.matched_record_id IN (SELECT id FROM v_goyang_records)`다(= `goyang_org_master` include=true: 본청·구청·시 산하기관·고양교육지원청·산하 학교, 고양 지명 국가·공기업 지사 제외). 스펙 `.scratch/goyang-focus/spec.md` P2. 과거 행에도 소급된다. 그 전의 이름 매칭 정의는 2026-12-19에 지웠다 — 이름 매칭으로 잰 지난 보고의 고양시 수치와는 비교하지 않는다.
-> - 매 보고에 마스터 지문 `SELECT count(*) FILTER (WHERE include), max(verified_at) FROM goyang_org_master`를 남긴다. include가 바뀌면 정의 변경이다 — "고양시 MAE +0.02 즉시 FAIL"은 지문이 같은 보고끼리만 비교한다.
+> - 매 보고에 마스터 지문 `SELECT count(*) FILTER (WHERE include), max(verified_at) FROM goyang_org_master`를 남긴다. include 수가 이전 보고와 다르면 정의가 바뀐 것이다 — 이전 기간을 현재 목록으로 다시 재서 비교한다. "고양시 MAE +0.02 즉시 FAIL"은 건너뛰지 않는다.
 > - 기준선(2026-11-18 실측, 전 기간): 메인 추천 shown — 안착안이 아닌 메인(`modeB(%`가 아닌 행, 2026-10-21 이전 생성) n38 MAE 0.6931 하한 76.3%, 안착안 메인 n5 MAE 1.2663 하한 100%. 원시 엔진 opt — 최근 60일 n16 MAE 0.6672 bias −0.4016, 그 이전 n137 MAE 0.5516. 마스터 지문(2026-11-18) include 70/92, max(verified_at) 2026-11-08 02:52 UTC.
 > - 점검(2026-11-18): 매칭인데 matched_record_id가 없는 고양 이름 행 0, 매칭 레코드 중 '고양' 이름인데 별칭 누락 0, 고양시 행 중 한전·군시설로 먼저 분류되는 행 0(CASE 순서 무관), `IN (SELECT id FROM v_goyang_records)`는 idx_bid_ag로 약 10ms(전체 스캔 아님).
 > - 업종 차이(opt, 전 기간): 대상 업종(전기·통신·소방) n119 MAE 0.5220 bias +0.0707 / 그 외 업종 n34 MAE 0.7096 bias −0.2491. 업로드 메인 추천 채점 행은 대부분 그 외 업종(n33 vs 5). 차이는 있으나 표본이 작아 업종 층 게이트는 두지 않고 보고만 한다 — 고양시 수치가 움직이면 업종 구성 변화부터 확인.
