@@ -2,7 +2,7 @@
 // 엑셀을 통째로 다시 쓰지 않는다. xlsx(zip) 안의 두 시트 XML에 새 행만 끼워 넣고, 다른 항목은 압축된 바이트째 그대로 옮긴다.
 // 원본 바이트는 건드리지 않고 새 바이트를 돌려준다(저장 이름은 부르는 쪽이 새로 짓는다).
 
-import { SEED_HEADER, isG2bNotice, isD2bNotice, firstNum, firstPlaceRate } from "./myLedger.js";
+import { SEED_HEADER, isG2bNotice, isD2bNotice, firstNum, firstPlaceRate, isCostFloor } from "./myLedger.js";
 
 // 시트마다 다른 것: 넣을 공고(pick), 새 행 자리(top = 2행에 끼우고 기존 행을 민다), 1등투찰율도 같은 구간·같은 발주처면 빨강으로 할지(kRed), 밀린 짝/홀 색 번호(backlog)
 // sameYear: 이미 있는 공고를 번호+개찰 연도로 가린다(번호를 해마다 다시 쓰는 곳)
@@ -277,7 +277,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
       num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od, kd.F == null || !yearColored ? undefined : tint("F")),
       num("G", n, r.ba, styles.variant(tS.G?.s ?? 0, null, fillFor("G", kd.G), null, commaFor(tS.G?.s ?? 0))), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
-      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), kPaired(k, squash(r.ag))))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
+      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), kPaired(k, squash(r.ag))))}><f>${isCostFloor(r) ? `S${n}/(J${n}*98%)*100` : `(((S${n}-H${n})/P${n}%+H${n})/G${n})*100`}</f><v>${k}</v></c>`,
       `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
       str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
       str("N", n, r.own_adj_text), str("O", n, r.dev_text), str("P", n, r.fr_text), str("Q", n, r.own_ratio_text),

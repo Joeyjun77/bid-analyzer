@@ -567,3 +567,13 @@ test("군부대: 공고번호가 같아도 개찰 연도가 다르면 다른 공
   assert.deepEqual(report.pns, ["LPK0001-1"]);
   assert.equal((await appendMilitaryRows(mil, [same])).report.added, 0);
 });
+
+// 순공사원가 98% 선으로 낙찰된 공고는 하한율 수식이 1~8%p 높게 나온다(사용자 파일 1등투찰율 102.5065 → 99.1712, 2026-12-19)
+test("순공사원가 98% 선으로 낙찰된 새 행은 1등투찰율 수식도 그 선으로 쓴다", async () => {
+  const high = { raw_cost: 200000000 }; // 98% = 196,000,000 → 1순위 195,510,978원은 99.7505(하한율 수식은 100.4723)
+  const year = readSheet((await appendLedgerRows(base, [led("R26BK00000009-000", high)])).bytes, MAIN), y = [...year.entries()].find(([, r]) => r.B?.v === "R26BK00000009-000");
+  assert.equal(y[1].K.f, `S${y[0]}/(J${y[0]}*98%)*100`);
+  assert.equal(y[1].K.v.toFixed(4), "99.7505");
+  const m = readSheet((await appendMilitaryRows(mil, [{ ...M1, ...high }])).bytes, MIL).get(2);
+  assert.deepEqual([m.K.f, m.K.v.toFixed(4)], ["S2/(J2*98%)*100", "99.7505"]);
+});

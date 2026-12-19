@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
   MYRES_HEADER, SEED_HEADER, ledgerFileKind, parseLedgerRows, planLedgerSave,
-  isG2bNotice, firstNum, firstPlaceRate, filterLedger,
+  isG2bNotice, firstNum, firstPlaceRate, isCostFloor, filterLedger,
 } from "../src/lib/myLedger.js";
 
 const MY = ["인포나의투찰성향목록"];
@@ -70,6 +70,16 @@ test("firstPlaceRate는 재료가 없으면 null", () => {
   assert.equal(firstPlaceRate({ ...r, ba: 0 }), null);
   assert.equal(firstPlaceRate({ ...r, bp: null }), null);
   assert.equal(firstPlaceRate({ ...r, fr_text: null }), null);
+});
+
+// 순공사원가의 98%가 하한가보다 높은 공고는 그 선이 낙찰 하한이다. 인포21이 준 값: R26BK01876152-000 → 99.1712, UMM1790-1 → 99.8484 (2026-12-19)
+test("1등투찰율: 순공사원가 98% 선이 하한가보다 높으면 그 선으로 계산한다", () => {
+  const [r] = parseLedgerRows([MYRES_HEADER, row], "myres");
+  const high = { ...r, raw_cost: 200000000, bp: 195000000 };
+  assert.equal(isCostFloor(high), true);
+  assert.equal(firstPlaceRate(high).toFixed(4), (195000000 / (200000000 * 0.98) * 100).toFixed(4));
+  assert.equal(isCostFloor(r), false); // 순공사원가가 작으면 하한율 계산 그대로
+  for (const raw_cost of [null, 0]) { assert.equal(isCostFloor({ ...high, raw_cost }), false); assert.ok(firstPlaceRate({ ...high, raw_cost }) > 100); }
 });
 
 test("같은 파일을 두 번 올려도 번호가 그대로다", () => {

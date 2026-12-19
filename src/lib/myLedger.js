@@ -120,11 +120,17 @@ export const isG2bNotice = pn => /^R\d{2}BK\d+-\d+$/.test(pn || "") || /^\d{11}-
 // 국방전자조달 공고(UMM1838-1, LPK0242-2) — 군부대 엑셀에는 이것만 들어간다(사용자 파일 3,265건 전부, 2026-12-16)
 export const isD2bNotice = pn => /^[A-Z]{3}\d{4}-\d+$/.test(pn || "");
 
-// 1등 투찰률 = ((1순위금액 − A값) / 투찰율% + A값) / 예비기초금액 × 100 — 사용자 엑셀 K열 수식과 같다
-export function firstPlaceRate(row) {
+// 1등 투찰률 = ((1순위금액 − A값) / 투찰율% + A값) / 예비기초금액 × 100 — 사용자 엑셀 K열 수식과 같다.
+// 순공사원가의 98%가 하한가보다 높은 공고는 그 선이 낙찰 하한이라 1순위금액 / (순공사원가 × 98%) × 100이다. 둘 중 높은 하한선이
+// 적용되므로 작은 값이 맞다(인포21 값과 대조: 8,275건 중 일치 7,737 → 8,061건, 2026-12-19)
+const floorRate = row => {
   const fr = firstNum(row.fr_text), av = row.av || 0;
-  if (!(row.ba > 0) || row.bp == null || !(fr > 0)) return null;
-  const v = ((row.bp - av) / (fr / 100) + av) / row.ba * 100;
+  return row.ba > 0 && row.bp != null && fr > 0 ? ((row.bp - av) / (fr / 100) + av) / row.ba * 100 : null;
+};
+const costRate = row => (row.raw_cost > 0 ? row.bp / (row.raw_cost * 0.98) * 100 : Infinity);
+export const isCostFloor = row => costRate(row) < (floorRate(row) ?? -Infinity);
+export function firstPlaceRate(row) {
+  const v = isCostFloor(row) ? costRate(row) : floorRate(row);
   return Number.isFinite(v) ? v : null;
 }
 
