@@ -499,8 +499,9 @@ test("군부대: 밀린 기존 행은 행 번호 말고 그대로이고, 수식�
     if (r === 1) { assert.deepEqual(s.get(1), cells); continue; }
     for (const [col, c] of Object.entries(cells)) {
       const n = s.get(r + 2)[col];
-      if (col === "L") assert.equal(n.v, c.v, `L${r}`); // 발주처사정율은 구간 건수가 늘면 크기만 바뀐다
-      else assert.deepEqual(n, { ...c, f: c.f && c.f.replace(/([A-Z])(\d+)/g, (m, a, d) => a + (+d + 2)) }, `${col}${r}`);
+      const { s: ns, ...rest } = n, { s: cs, ...was } = c;
+      if (col !== "K" && col !== "L") assert.equal(ns, cs, `${col}${r} 서식`); // 사정율 두 칸은 건수에 따라 크기·글자색만 바뀐다
+      assert.deepEqual(rest, { ...was, f: c.f && c.f.replace(/([A-Z])(\d+)/g, (m, a, d) => a + (+d + 2)) }, `${col}${r}`);
     }
   }
   const xml = entryText(bytes, sheetFile(bytes, MIL));
@@ -511,19 +512,38 @@ test("군부대: 밀린 기존 행은 행 번호 말고 그대로이고, 수식�
   for (const name of entryNames(mil)) if (![sheetFile(mil, MIL), "xl/styles.xml", "xl/calcChain.xml"].includes(name)) assert.equal(entryText(bytes, name), entryText(mil, name), name);
 });
 
-test("군부대: 1등투찰율 글자 크기는 기존 칸을 건드리지 않고, 새 칸은 최근 행 모양 그대로", async () => {
-  const { bytes } = await appendMilitaryRows(mil, [M1]);
-  const s = readSheet(bytes, MIL), o = readSheet(mil, MIL);
-  for (const r of [2, 3, 4]) assert.equal(s.get(r + 1).K.s, o.get(r).K.s, `K${r}`);
-  assert.equal(ptOf(bytes, s.get(2).K.s), 14);
-  // 발주처사정율은 년도별과 같은 규칙: 100.471 구간 기존 2건 + 새 1건 = 3건 → 9pt
-  assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 9]);
+// 실제 파일(2026-12-19 다시 잼): 1등투찰율도 2024년까지 건수대로 커져 있고, 빨강 80칸이 모두 같은 구간·같은 발주처 2건 이상이다
+test("군부대: 1등투찰율도 시트 전체를 건수대로 키우고, 같은 구간에 같은 발주처가 2건 이상이면 빨강", async () => {
+  const k = firstPlaceRate(M1);
+  const file = makeFakeXlsx({ sheetName: MIL, sheet2: false, rows: [
+    { seq: 4, pn: "UMM0004-1", k, l: 99.11, od: "26-12-11 11:00", ag: "국군재정관리단", kPt: 8, lPt: 8 },
+    { seq: 3, pn: "UMM0003-1", k, l: 99.22, od: "26-12-10 11:00", ag: "제1보병사단", kPt: 8, lPt: 8 },
+    { seq: 2, pn: "UMM0002-1", k: 98.5551, l: 99.33, od: "25-12-09 11:00", ag: "제2보병사단", kPt: 14, lPt: 8 },
+    { seq: 1, pn: "UMM0001-1", k: 98.5552, l: 99.44, od: "25-12-08 11:00", ag: "제2보병사단", kPt: 8, lPt: 8 },
+  ] });
+  const { bytes } = await appendMilitaryRows(file, [M1]);
+  const s = readSheet(bytes, MIL), K = r => [ptOf(bytes, s.get(r).K.s), fontColorOf(bytes, s.get(r).K.s)];
+  // 새 행(국군재정관리단) + 4번 + 3번 = 3건 → 9pt. 새 행과 4번은 발주처가 같아 빨강, 3번은 혼자라 그대로
+  assert.deepEqual([2, 3, 4].map(K), [[9, "FFFF0000"], [9, "FFFF0000"], [9, "theme1"]]);
+  // 새 행이 끼지 않은 구간도 맞춘다: 2건 → 8pt, 같은 발주처라 빨강
+  assert.deepEqual([5, 6].map(K), [[8, "FFFF0000"], [8, "FFFF0000"]]);
 });
 
-test("군부대: 새 행이 없으면 파일을 그대로 돌려준다", async () => {
-  const { bytes, report } = await appendMilitaryRows(mil, [L, led("UMM0002-1")]);
-  assert.equal(bytes, mil);
-  assert.equal(report.added, 0);
+test("군부대: 새 행이 없어도 1등투찰율 크기·빨강은 맞추고, 이미 맞은 파일은 그대로 돌려준다", async () => {
+  const first = await appendMilitaryRows(mil, [L, led("UMM0002-1")]);
+  assert.equal(first.report.added, 0);
+  assert.equal(first.report.sheets[0].bumped, 3); // 본보기 파일의 K 3칸이 14pt, 건수는 1건씩 → 8pt
+  const s = readSheet(first.bytes, MIL), o = readSheet(mil, MIL);
+  assert.deepEqual([2, 3, 4].map(r => [s.get(r).B.v, s.get(r).K.v, s.get(r).K.f, ptOf(first.bytes, s.get(r).K.s)]), [2, 3, 4].map(r => [o.get(r).B.v, o.get(r).K.v, o.get(r).K.f, 8]));
+  assert.equal(entryText(first.bytes, "xl/calcChain.xml"), entryText(mil, "xl/calcChain.xml")); // 행을 밀지 않았다
+  const again = await appendMilitaryRows(first.bytes, [L, led("UMM0002-1")]);
+  assert.equal(again.bytes, first.bytes);
+});
+
+test("군부대: 발주처사정율은 새 행이 낀 구간만 맞춘다", async () => {
+  const { bytes } = await appendMilitaryRows(mil, [M1]);
+  const s = readSheet(bytes, MIL);
+  assert.deepEqual([2, 3, 4].map(r => ptOf(bytes, s.get(r).L.s)), [9, 9, 9]); // 100.471 구간 기존 2건 + 새 1건 = 3건
 });
 
 test("군부대: SheetJS도 결과 파일을 읽는다", async () => {

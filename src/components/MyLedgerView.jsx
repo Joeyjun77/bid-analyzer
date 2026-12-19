@@ -112,7 +112,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
           <button disabled={!!busy} onClick={() => seedRef.current.click()} style={btn} title="쓰던 년도별_나라장터자료 파일의 '기초자료' 시트를 대장에 채웁니다. 처음 한 번만 하면 됩니다.">기준 파일에서 채우기</button>
           <button disabled={!!busy || !rows.length} onClick={() => appendRef.current.click()} style={{ ...btn, background: C.gold, color: C.bg, fontWeight: 600, border: "none" }} title="쓰던 년도별_나라장터자료 파일을 고르면, 대장에만 있는 새 행을 맨 아래에 이어 쓴 새 파일을 만듭니다. 1등투찰율 글자 크기는 시트 전체를, 발주처사정율은 손으로 붙여 넣은 최근 행의 글자 크기를 건수대로 함께 맞춥니다. 예비기초금액은 천 단위 쉼표로, 10억 이상인데 색이 없는 칸은 초록 등 그 파일의 10억 색으로 칠합니다. 고른 파일은 바뀌지 않습니다.">엑셀에 이어 쓰기</button>
-          <button disabled={!!busy || !rows.length} onClick={() => milRef.current.click()} style={btn} title="쓰던 군부대 엑셀을 고르면, 대장에만 있는 국방전자조달 공고를 '군부대기초자료' 시트 2행부터 최신순으로 끼워 넣은 새 파일을 만듭니다. 기존 행은 그만큼 아래로 밀립니다. 발주처사정율 글자 크기·빨강, 개찰일·10억 색은 년도별 파일과 같은 규칙이고, 1등투찰율 글자 크기는 건드리지 않습니다. 고른 파일은 바뀌지 않습니다.">군부대 엑셀에 이어 쓰기</button>
+          <button disabled={!!busy || !rows.length} onClick={() => milRef.current.click()} style={btn} title="쓰던 군부대 엑셀을 고르면, 대장에만 있는 국방전자조달 공고를 '군부대기초자료' 시트 2행부터 최신순으로 끼워 넣은 새 파일을 만듭니다. 기존 행은 그만큼 아래로 밀립니다. 1등투찰율과 발주처사정율은 같은 구간 건수대로 글자를 키우고, 같은 구간에 같은 발주처가 2건 이상이면 빨강으로 합니다(1등투찰율은 시트 전체). 개찰일·10억 색은 년도별 파일과 같은 규칙입니다. 고른 파일은 바뀌지 않습니다.">군부대 엑셀에 이어 쓰기</button>
         </span>
         <input ref={seedRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onSeed(f); }} />
         <input ref={appendRef} type="file" accept=".xlsx" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAppend(f, false); }} />
@@ -136,7 +136,7 @@ export default function MyLedgerView({ rows, error, onReload }) {
                 <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: "auto" }}>닫기</button>
               </div>
             </>
-          ) : <div>{result.military ? "추가할 새 행이 없습니다 — 고른 파일에 대장의 국방전자조달 공고가 이미 모두 있습니다." : "추가할 새 행이 없습니다 — 고른 파일에 대장의 나라장터 공고가 이미 모두 있고 글자 크기도 맞습니다."} <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: 8 }}>닫기</button></div>}
+          ) : <div>{result.military ? "추가할 새 행이 없습니다 — 고른 파일에 대장의 국방전자조달 공고가 이미 모두 있고 1등투찰율 글자 크기·색도 맞습니다." : "추가할 새 행이 없습니다 — 고른 파일에 대장의 나라장터 공고가 이미 모두 있고 글자 크기도 맞습니다."} <button onClick={() => setResult(null)} style={{ ...btn, marginLeft: 8 }}>닫기</button></div>}
           {rep.notReady > 0 && <div style={{ color: C.txm, marginTop: 4 }}>결과 대기 {rep.notReady}건 — 예정가격·1순위금액이 아직 없어 다음에 넣습니다.</div>}
           {rep.notComputable.length > 0 && <div style={{ color: "#ef6f6f", marginTop: 4 }}>계산 불가 {rep.notComputable.length}건(넣지 않음): {rep.notComputable.slice(0, 5).join(", ")}{rep.notComputable.length > 5 ? " 외" : ""}</div>}
         </div>

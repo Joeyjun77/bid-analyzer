@@ -4,12 +4,12 @@
 
 import { SEED_HEADER, isG2bNotice, isD2bNotice, firstNum, firstPlaceRate } from "./myLedger.js";
 
-// 시트마다 다른 것: 넣을 공고(pick), 새 행 자리(top = 2행에 끼우고 기존 행을 민다), 1등투찰율 크기를 건수대로 맞출지(kSize), 밀린 짝/홀 색 번호(backlog)
+// 시트마다 다른 것: 넣을 공고(pick), 새 행 자리(top = 2행에 끼우고 기존 행을 민다), 1등투찰율도 같은 구간·같은 발주처면 빨강으로 할지(kRed), 밀린 짝/홀 색 번호(backlog)
 // sameYear: 이미 있는 공고를 번호+개찰 연도로 가린다(번호를 해마다 다시 쓰는 곳)
-const G2B = { pick: isG2bNotice, top: false, kSize: true, backlog: { K: 13800, L: 14931 }, sameYear: false };
-// 군부대 엑셀은 최신이 맨 위이고, 1등투찰율은 거의 다 8pt로 건수 규칙이 없다(사용자 파일 실측 2026-12-16)
+const G2B = { pick: isG2bNotice, top: false, kRed: false, backlog: { K: 13800, L: 14931 }, sameYear: false };
+// 군부대 엑셀은 최신이 맨 위이고, 1등투찰율의 빨강도 발주처사정율과 같은 규칙이다(사용자 파일의 빨강 80칸 전부, 사용자 요청 2026-12-19)
 // 국방전자조달 번호는 해마다 다시 쓴다(LNG0384-1이 2021년·2026년에 따로 있다)
-const D2B = { pick: isD2bNotice, top: true, kSize: false, backlog: null, sameYear: true };
+const D2B = { pick: isD2bNotice, top: true, kRed: true, backlog: null, sameYear: true };
 const YEARLY = { main: "기초자료", sheets: ["기초자료", "발주처사정율정리"], opt: G2B, missing: "'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요" };
 const MILITARY = { main: "군부대기초자료", sheets: ["군부대기초자료"], opt: D2B, missing: "'군부대기초자료' 시트를 찾지 못했습니다 — 군부대 엑셀이 맞는지 확인해 주세요" };
 const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
@@ -174,7 +174,8 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
   fresh.sort((a, b) => (a.r.od || "").localeCompare(b.r.od || "") || a.r.pn_no.localeCompare(b.r.pn_no));
   const info = { name, added: fresh.length, bumped: 0, firstRow: null, lastRow: null, skipped: null };
   const redo = resizeFrom == null ? [] : data.filter(d => d.seq >= resizeFrom);
-  if (!fresh.length && !redo.length) return { info, pns: [], notReady, notComputable, xml: null };
+  // kRed 시트(군부대)는 새 행이 없어도 1등투찰율을 맞춘다
+  if (!fresh.length && !redo.length && !opt.kRed) return { info, pns: [], notReady, notComputable, xml: null };
 
   const top = opt.top, first = top ? 2 : last.r + 1, lastNew = first + fresh.length - 1;
   const overlap = top ? [] : rows.filter(x => x.r >= first && x.r <= lastNew); // 그 자리에 있던 빈 서식 행 — 걷어 내고 넣는다
@@ -205,12 +206,15 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
   const fillFor = (col, kind) => [...(votes.get(col + "|" + kind) || [])].reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0] ?? (col === "K" || col === "L" ? null : 0);
 
   const yearColored = [...votes.keys()].some(k => k.startsWith("F|")); // 개찰일이 글자로 든 칸이 하나도 없으면 연도 색 규칙이 없는 파일
-  // 글자색: 같은 구간에 같은 발주처가 2건 이상이면 발주처사정율을 빨강으로. 새 행이 낀 묶음만 본다
+  // 글자색: 같은 구간에 같은 발주처가 2건 이상이면 빨강. 발주처사정율은 새 행이 낀 묶음만, 1등투찰율(kRed)은 크기처럼 시트 전체를 본다
   const pair = new Map(), pairKey = (l, ag) => (ag ? rateBucket3(l) + "|" + ag : null);
   for (const f of fresh) { const key = pairKey(f.l, squash(f.r.ag)); if (key) pair.set(key, (pair.get(key) || 0) + 1); }
   for (const d of redo) { const key = pairKey(d.l, d.ag); if (key && !pair.has(key)) pair.set(key, 0); }
   for (const d of data) { const key = pairKey(d.l, d.ag); if (pair.has(key)) pair.set(key, pair.get(key) + 1); }
   const paired = (l, ag) => pair.get(pairKey(l, ag)) >= 2;
+  const kPair = new Map();
+  if (opt.kRed) for (const [k, ag] of [...data.map(d => [d.k, d.ag]), ...fresh.map(f => [f.k, squash(f.r.ag)])]) { const key = k != null && pairKey(k, ag); if (key) kPair.set(key, (kPair.get(key) || 0) + 1); }
+  const kPaired = (k, ag) => kPair.get(pairKey(k, ag)) >= 2;
 
   // 예비기초금액: 천 단위 쉼표 형식은 그 시트에서 가장 많이 쓰인 것(없으면 #,##0). 앱이 넣은 152행이 쉼표 없는 '일반'이라
   // 최근 행 다수결이 그것을 되풀이했다(2026-12-16). 10억 이상인데 색이 없는 칸은 그 파일의 10억 색(사용자 파일은 초록)
@@ -225,8 +229,8 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
     const v = col === "K" ? d.k : d.l, c = d.cs[col];
     if (v == null) continue;
     // 1등투찰율 크기는 시트 전체를 건수대로(사용자 결정 2026-12-16 — 손으로 맞춘 예전 칸도 44%가 건수보다 작게 밀려 있었다)
-    const pt = (col === "K" ? opt.kSize : touched[col].has(rateBucket3(v))) ? sizeOf(col, v) : null, fill = fresh.length && opt.backlog && d.seq >= opt.backlog[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
-    const ns = styles.variant(c.s ?? 0, pt, fill, col === "L" && paired(d.l, d.ag) ? true : null);
+    const pt = col === "K" || touched[col].has(rateBucket3(v)) ? sizeOf(col, v) : null, fill = fresh.length && opt.backlog && d.seq >= opt.backlog[col] ? fillFor(col, oddTenth(v)) : null; // 다시 맞추기만 할 때는 채움을 안 바꾼다
+    const ns = styles.variant(c.s ?? 0, pt, fill, (col === "L" ? paired(v, d.ag) : kPaired(v, d.ag)) ? true : null);
     if (ns !== (c.s ?? 0)) { edits.push({ at: c.at, len: c.head.length + c.attrs.length, text: c.head + withS(c.attrs, ns) }); info.bumped++; }
   }
   // 예비기초금액: 쉼표는 앱 번호대만(그 앞의 '일반' 칸은 사용자가 둔 것), 10억 색은 시트 전체에서 색 없는 칸만(사용자 요청 2026-12-16)
@@ -273,7 +277,7 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
     return rowOpen.replace(/r="\d+"/, `r="${n}"`) + [
       num("A", n, seq), str("B", n, r.pn_no), str("C", n, r.pn, tint("C")), str("D", n, r.ag, tint("D")), str("E", n, r.cat), str("F", n, r.od, kd.F == null || !yearColored ? undefined : tint("F")),
       num("G", n, r.ba, styles.variant(tS.G?.s ?? 0, null, fillFor("G", kd.G), null, commaFor(tS.G?.s ?? 0))), num("H", n, r.av), num("I", n, r.xp), num("J", n, r.raw_cost),
-      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, opt.kSize ? sizeOf("K", k) : null, fillFor("K", kd.K), false))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
+      `<c r="K${n}"${sAttr("K", styles.variant(tS.K?.s ?? 0, sizeOf("K", k), fillFor("K", kd.K), kPaired(k, squash(r.ag))))}><f>(((S${n}-H${n})/P${n}%+H${n})/G${n})*100</f><v>${k}</v></c>`,
       `<c r="L${n}"${sAttr("L", styles.variant(tS.L?.s ?? 0, sizeOf("L", l), fillFor("L", kd.L), paired(l, squash(r.ag))))}><v>${l}</v></c>`,
       str("M", n, p < 0 ? "" : r.ar1_text.slice(p + 1)),
       str("N", n, r.own_adj_text), str("O", n, r.dev_text), str("P", n, r.fr_text), str("Q", n, r.own_ratio_text),
