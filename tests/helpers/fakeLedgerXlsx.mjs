@@ -10,23 +10,26 @@ const xfOf = (pt, fill) => PTS.indexOf(pt) * 2 + (fill ? 1 : 0);
 export const XF_YELLOW = 1, XF_BLUE = 6, XF_ORANGE = 7; // 14pt + 노랑(채움 2)·파랑(채움 3)·주황(채움 4). 행의 kXf·lXf 등으로 고른다
 export const XF_ODD = 8; // 14pt, 숫자 형식 4(#,##0.00)·가운데 정렬 — 한 행만 다른 예외 서식
 export const XF_COMMA = 9; // 14pt, 사용자 파일의 예비기초금액 형식 "#,###"(사용자 정의 177번)
+export const XF_YEAR = 10; // 14pt, 년도별 시트의 값 칸: "0.0000"·가운데·줄 바꿈
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const XMLH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
 
-const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="1"><numFmt numFmtId="177" formatCode="#,###"/></numFmts><fonts count="3">` +
+const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="2"><numFmt numFmtId="177" formatCode="#,###"/><numFmt numFmtId="178" formatCode="0.0000"/></numFmts><fonts count="3">` +
   PTS.map(pt => `<font><sz val="${pt}"/><color theme="1"/><name val="맑은 고딕"/><family val="2"/></font>`).join("") +
   `</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill>` +
   ["FFDCE6F2", "FFFDEADB"].map(c => `<fill><patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill></fill>`).join("") + `</fills>` +
-  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10">` +
+  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11">` +
   PTS.flatMap((_, f) => [0, 2].map(fill => `<xf numFmtId="0" fontId="${f}" fillId="${fill}" borderId="0" xfId="0" applyFont="1"${fill ? ' applyFill="1"' : ""}/>`)).join("") +
   [3, 4].map(fill => `<xf numFmtId="0" fontId="0" fillId="${fill}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`).join("") +
-  `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="177" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  `<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="177" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/><xf numFmtId="178" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 // rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), od(개찰일 글자), ba(예비기초금액), kXf·lXf·cXf·dXf·fXf·gXf·xXf(서식 번호를 직접) }]
-// sheetName: 첫 시트 이름(군부대 엑셀은 "군부대기초자료"), cf: X열 조건부 서식, calcChain: K칸 계산 순서 파일, crossRef: "분석" 시트에 첫 시트를 참조하는 수식
-export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false, sheetName = "기초자료", cf = false, calcChain = false, crossRef = false }) {
+// sheetName: 첫 시트 이름(군부대 엑셀은 "군부대기초자료"), cf: X열 조건부 서식, calcChain: K칸 계산 순서 파일, crossRef: "분석" 시트에 첫 시트를 참조하는 수식, definedName: 이름 정의 XML
+// year: 년도별 두 시트 { heads: [2026, 2025], steps: [100.472, …](A열), cells: { 시트 이름: { "B100.472": 값 또는 글자 } }, tail: sheetData 뒤에 넣을 XML }. 값 칸은 XF_YEAR
+export const YEAR_SHEETS = ["1등투찰율_년도별", "발주처사정율_년도별"];
+export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false, sheetName = "기초자료", cf = false, calcChain = false, crossRef = false, year = null, definedName = null }) {
   const sst = [];
   const si = s => { let i = sst.indexOf(s); if (i < 0) i = sst.push(s) - 1; return i; };
   const sheetXml = () => {
@@ -55,17 +58,24 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
       (cf ? `<conditionalFormatting sqref="X3:X1048576 X1:X2"><cfRule type="duplicateValues" dxfId="0" priority="1"/></conditionalFormatting>` : "") +
       `<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
   };
-  const names = [sheetName, ...(sheet2 ? ["발주처사정율정리"] : []), "분석"];
+  const yearXml = name => {
+    const last = COLS[year.heads.length], at = year.cells?.[name] ?? {};
+    return XMLH + `<worksheet ${NS}><dimension ref="A1:${last}${year.steps.length + 1}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="14.5"/><cols><col min="1" max="1" width="9"/><col min="2" max="${year.heads.length + 1}" width="24" customWidth="1"/></cols><sheetData>` +
+      `<row r="1" spans="1:3">${year.heads.map((y, i) => `<c r="${COLS[i + 1]}1" s="2"><v>${y}</v></c>`).join("")}</row>` +
+      year.steps.map((u, i) => `<row r="${i + 2}"><c r="A${i + 2}" s="0"><v>${u}</v></c>` + COLS.slice(1).map(c => { const v = at[c + u]; return v == null ? "" : typeof v === "number" ? `<c r="${c}${i + 2}" s="${XF_YEAR}"><v>${v}</v></c>` : `<c r="${c}${i + 2}" s="${XF_YEAR}" t="s"><v>${si(v)}</v></c>`; }).join("") + `</row>`).join("") +
+      `</sheetData>${year.tail ?? ""}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
+  };
+  const names = [sheetName, ...(year ? YEAR_SHEETS : []), ...(sheet2 ? ["발주처사정율정리"] : []), "분석"];
   const sheets = names.map(nm => nm === "분석"
-    ? XMLH + `<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>손대지 않는 시트</t></is></c><c r="B1">${crossRef ? `<f>${sheetName}!A2</f>` : ""}<v>42</v></c></row></sheetData></worksheet>`
-    : sheetXml());
+    ? XMLH + `<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>손대지 않는 시트</t></is></c><c r="B1">${crossRef ? `<f>${crossRef === true ? sheetName + "!A2" : crossRef}</f>` : ""}<v>42</v></c></row></sheetData></worksheet>`
+    : YEAR_SHEETS.includes(nm) ? yearXml(nm) : sheetXml());
   const files = {
     "[Content_Types].xml": XMLH + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
       names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") +
       `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`,
     "_rels/.rels": XMLH + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": XMLH + `<workbook ${NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>` +
-      names.map((nm, i) => `<sheet name="${nm}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets></workbook>`,
+      names.map((nm, i) => `<sheet name="${nm}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets>${definedName ? `<definedNames>${definedName}</definedNames>` : ""}</workbook>`,
     "xl/_rels/workbook.xml.rels": XMLH + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
       names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
       `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>`,
@@ -108,8 +118,8 @@ export function readSheet(bytes, name) {
     for (const part of row.slice(row.indexOf(">") + 1).split("<c ").slice(1)) {
       const col = part.match(/^r="([A-Z]+)/)[1], tag = part.slice(0, part.indexOf(">"));
       const s = (tag.match(/ s="(\d+)"/) || [])[1], t = (tag.match(/ t="(\w+)"/) || [])[1];
-      const f = (part.match(/<f>([^<]*)<\/f>/) || [])[1], rawV = (part.match(/<v>([^<]*)<\/v>/) || [])[1], is = (part.match(/<is><t[^>]*>([^<]*)<\/t><\/is>/) || [])[1];
-      const v = t === "s" ? sst[+rawV] : t === "inlineStr" ? unesc(is ?? "") : rawV == null ? undefined : +rawV;
+      const f = (part.match(/<f>([^<]*)<\/f>/) || [])[1], rawV = (part.match(/<v>([^<]*)<\/v>/) || [])[1], is = [...part.matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("");
+      const v = t === "s" ? sst[+rawV] : t === "inlineStr" ? unesc(is) : rawV == null ? undefined : +rawV;
       cells[col] = { v, f, t, s: s == null ? undefined : +s };
     }
     out.set(r, cells);

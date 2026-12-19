@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx/xlsx.mjs";
 import { fontSizeFor, rateBucket3, appendLedgerRows, appendMilitaryRows } from "../src/lib/ledgerXlsx.js";
 import { firstPlaceRate, SEED_HEADER } from "../src/lib/myLedger.js";
-import { makeFakeXlsx, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, XF_COMMA, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
+import { makeFakeXlsx, YEAR_SHEETS, readSheet, ptOf, fillOf, fillRgbOf, fontColorOf, numFmtOf, XF_YELLOW, XF_BLUE, XF_ORANGE, XF_ODD, XF_COMMA, entryNames, entryText, sheetFile, styleCounts } from "./helpers/fakeLedgerXlsx.mjs";
 
 const ROWS = [
   { seq: 1, pn: "R26BK00000001-000", k: 100.4729, l: 100.4717 },
@@ -192,7 +192,7 @@ test("밀린 기존 사정율 칸(1등투찰율 13800번·발주처사정율 149
 
 test("없는 크기의 서식은 추가되고 개수 표기도 맞다", async () => {
   const before = styleCounts(base), after = styleCounts((await appendLedgerRows(base, [L])).bytes);
-  assert.deepEqual([before.fonts, before.xfs], [3, 10]);
+  assert.deepEqual([before.fonts, before.xfs], [3, 11]);
   assert.equal(after.fonts, 4); // 9pt 하나
   assert.ok(after.xfs > before.xfs);
   assert.deepEqual([after.fontsAttr, after.xfsAttr], [after.fonts, after.xfs]);
@@ -576,4 +576,131 @@ test("순공사원가 98% 선으로 낙찰된 새 행은 1등투찰율 수식도
   assert.equal(y[1].K.v.toFixed(4), "99.7505");
   const m = readSheet((await appendMilitaryRows(mil, [{ ...M1, ...high }])).bytes, MIL).get(2);
   assert.deepEqual([m.K.f, m.K.v.toFixed(4)], ["S2/(J2*98%)*100", "99.7505"]);
+});
+
+// ── 년도별 두 시트(1등투찰율_년도별·발주처사정율_년도별, 2026-12-19): 이어 쓸 때 기초자료와 함께 맞추고, 새해 공고가 오면 그 해의 열을 만든다
+const [YK, YL] = YEAR_SHEETS;
+const YROWS = [
+  { seq: 1, pn: "R26BK00000001-000", k: 100.4729, l: 100.4717, od: "26-12-01 11:00", ag: "경기도교육청", kPt: 8, lPt: 8 },
+  { seq: 2, pn: "R25BK00000002-000", k: 100.4711, l: 100.4732, od: "25-12-01 11:00", ag: "경기도교육청", kPt: 8, lPt: 8 },
+];
+const STEPS = [100.473, 100.472, 100.471, 100.47];
+const YCELLS = { [YK]: { "B100.472": 100.4729, "C100.471": 100.4711 }, [YL]: { "B100.471": 100.4717, "C100.473": 100.4732 } };
+const yearFile = (o = {}, rows = YROWS, rest = {}) => makeFakeXlsx({ rows, year: { heads: [2026, 2025], steps: STEPS, cells: YCELLS, ...o }, ...rest });
+const yr = yearFile();
+// { "2026|100.472": 칸 } — 머리글 연도와 A열로 찾는다
+const yearGrid = (bytes, name) => {
+  const s = readSheet(bytes, name), h = s.get(1), out = {};
+  for (const [r, cells] of s) if (r > 1) for (const [c, x] of Object.entries(cells)) if (c !== "A" && x.v !== undefined) out[(h[c]?.v ?? c) + "|" + cells.A.v] = x;
+  return out;
+};
+const vals = g => Object.fromEntries(Object.entries(g).map(([k, x]) => [k, x.v]));
+const y27 = led("R27BK00000001-000", { od: "27-01-05 11:00", od_date: "2027-01-05" });
+const K4 = firstPlaceRate(L).toFixed(4);
+
+test("년도별: 새 공고의 두 값이 개찰 연도·0.001 구간 칸에 쉼표로 함께 들어가고, 글자 크기는 기초자료를 따른다", async () => {
+  const { bytes, report } = await appendLedgerRows(yr, [L]);
+  assert.deepEqual(vals(yearGrid(bytes, YK)), { "2026|100.472": [K4, "100.4729"].sort().join(", "), "2025|100.471": 100.4711 });
+  assert.deepEqual(vals(yearGrid(bytes, YL)), { "2026|100.471": "100.4717, 100.4717", "2025|100.473": 100.4732 });
+  const main = readSheet(bytes, MAIN);
+  assert.equal(ptOf(bytes, yearGrid(bytes, YL)["2026|100.471"].s), ptOf(bytes, main.get(4).L.s));
+  assert.equal(numFmtOf(bytes, yearGrid(bytes, YL)["2026|100.471"].s), 178);
+  assert.deepEqual(report.years.map(y => [y.name, y.added, y.removed, y.newYears, y.skipped]), [[YK, 1, 0, [], null], [YL, 1, 0, [], null]]);
+});
+
+test("년도별: 2027년 공고가 오면 2026 앞에 2027 열이 생기고 기존 열은 오른쪽으로 밀린다", async () => {
+  const { bytes, report } = await appendLedgerRows(yr, [y27]);
+  const s = readSheet(bytes, YL), xml = entryText(bytes, sheetFile(bytes, YL));
+  assert.deepEqual(["B", "C", "D"].map(c => [s.get(1)[c].v, s.get(1)[c].s]), [[2027, 2], [2026, 2], [2025, 2]]);
+  assert.deepEqual(vals(yearGrid(bytes, YL)), { "2027|100.471": 100.4717, "2026|100.471": 100.4717, "2025|100.473": 100.4732 });
+  assert.match(xml, /<dimension ref="A1:D5"\/>/);
+  assert.match(xml, /<col min="2" max="4" width="24"/);
+  assert.deepEqual(report.years.map(y => y.newYears), [[2027], [2027]]);
+});
+
+test("년도별: 해가 여러 번 늘어도 그때마다 열이 생기고 큰 해가 왼쪽이다", async () => {
+  const y28 = led("R28BK00000001-000", { od: "28-01-05 11:00", od_date: "2028-01-05" });
+  const heads = b => Object.values(readSheet(b, YK).get(1)).map(c => c.v);
+  assert.deepEqual(heads((await appendLedgerRows(yr, [y27, y28])).bytes), [2028, 2027, 2026, 2025]);
+  const jump = (await appendLedgerRows(yr, [y28])).bytes;
+  assert.deepEqual(heads(jump), [2028, 2026, 2025]);
+  assert.deepEqual(heads((await appendLedgerRows(jump, [y28, y27])).bytes), [2028, 2027, 2026, 2025]);
+});
+
+test("년도별: 이미 맞는 파일에 다시 이어 쓰면 아무것도 바뀌지 않는다", async () => {
+  const once = (await appendLedgerRows(yr, [L, y27])).bytes;
+  assert.equal((await appendLedgerRows(once, [L, y27])).bytes, once);
+});
+
+test("년도별: 크기·색이 다른 값이 섞인 칸은 값마다 기초자료의 크기·빨강을 쓴다", async () => {
+  const other = led("R26BK00000010-000", { ag: "경기도 시흥시", ar1_text: "100.4715 (0.4715)" });
+  const { bytes } = await appendLedgerRows(yearFile({}, [...YROWS, { seq: 3, pn: "R26BK00000003-000", k: 100.4701, l: 100.4703, od: "26-12-02 11:00", ag: "경기도 시흥시", kPt: 8, lPt: 8 }]), [L, other]);
+  const row = entryText(bytes, sheetFile(bytes, YL)).match(/<c r="B4"[\s\S]*?<\/c>/)[0];
+  assert.deepEqual([...row.matchAll(/<r>([\s\S]*?)<\/r>/g)].map(m => [m[1].match(/<t[^>]*>([^<]*)/)[1], /FFFF0000/.test(m[1])]), [["100.4715, ", false], ["100.4717, ", true], ["100.4717", true]]);
+});
+
+test("년도별: 나라장터는 발주처에 고양이 있으면 녹색, 10억 이상은 연한 빨강, 둘 다면 그라데이션", async () => {
+  const at = async o => { const { bytes } = await appendLedgerRows(yr, [led("R26BK00000009-000", { ar1_text: "100.4701 (0.4701)", ...o })]); const s = yearGrid(bytes, YL)["2026|100.47"].s; return entryText(bytes, "xl/styles.xml").match(/<fills[^>]*>([\s\S]*?)<\/fills>/)[1].match(/<fill>[\s\S]*?<\/fill>/g)[fillOf(bytes, s)]; };
+  assert.match(await at({ ag: "경기도 고양시" }), /solid.*FF92D050/);
+  assert.match(await at({ ba: 1e9 }), /solid.*theme="5"/);
+  assert.match(await at({ ag: "경기도 고양시", ba: 2e9 }), /gradientFill.*FF92D050.*theme="5"/);
+  assert.match(await at({ pn: "가로등 공사//(고양시)" }), /"none"/);
+});
+
+test("년도별: 손으로 쓴 글자와 년도 밖 열은 그대로 두고, 기초자료에 없는 숫자는 빼고 알린다", async () => {
+  const file = yearFile({ cells: { [YK]: { ...YCELLS[YK], "B100.47": "확인할 것", "F100.47": 7 }, [YL]: { ...YCELLS[YL], "C100.47": 100.4705 } } });
+  const { bytes, report } = await appendLedgerRows(file, [y27]);
+  assert.equal(yearGrid(bytes, YK)["2026|100.47"].v, "확인할 것");
+  assert.equal(readSheet(bytes, YK).get(5).G.v, 7);
+  assert.equal(yearGrid(bytes, YL)["2025|100.47"], undefined);
+  assert.deepEqual(report.years.map(y => [y.removed, y.blocked]), [[0, []], [1, []]]);
+  const onNote = await appendLedgerRows(file, [led("R26BK00000009-000", { bp: 195507500 })]); // 1등투찰율이 손글씨 칸의 구간(100.470)
+  assert.equal(rateBucket3(firstPlaceRate(led("x", { bp: 195507500 }))), 100470);
+  assert.equal(yearGrid(onNote.bytes, YK)["2026|100.47"].v, "확인할 것");
+  assert.deepEqual(onNote.report.years[0].blocked, ["2026년 100.470"]);
+});
+
+test("년도별: 개찰일을 못 읽는 행은 시트에 이미 있으면 그 해에 두고, 없으면 알린다. 범위 밖 새 값도 알린다", async () => {
+  const rows = [...YROWS, { seq: 3, pn: "UMM0387-1", k: 100.4702, l: 100.4703, od: "99" }];
+  const seen = yearFile({ cells: { [YK]: { ...YCELLS[YK], "C100.47": 100.4702 }, [YL]: YCELLS[YL] } }, rows);
+  const { bytes, report } = await appendLedgerRows(seen, [led("R26BK00000009-000", { ar1_text: "97.1000 (-2.9000)" })]);
+  assert.equal(yearGrid(bytes, YK)["2025|100.47"].v, 100.4702);
+  assert.deepEqual(report.years.map(y => [y.undated, y.outside]), [[[], []], [["UMM0387-1"], ["R26BK00000009-000"]]]);
+});
+
+test("년도별: 개찰일 오타로 먼 미래의 열을 만들지 않는다", async () => {
+  const { bytes, report } = await appendLedgerRows(yearFile({}, [...YROWS, { seq: 3, pn: "R26BK00000003-000", k: 100.4702, l: 100.4703, od: "62-12-02 11:00" }]), [L]);
+  assert.deepEqual(Object.values(readSheet(bytes, YK).get(1)).map(c => c.v), [2026, 2025]);
+  assert.deepEqual(report.years[0].undated, ["R26BK00000003-000"]);
+});
+
+test("년도별: 열을 끼울 수 없으면 그 시트만 건너뛰고 이유를 알리며, 기초자료에는 이어 쓴다", async () => {
+  const merged = await appendLedgerRows(yearFile({ tail: '<mergeCells count="1"><mergeCell ref="B2:C2"/></mergeCells>' }), [y27]);
+  assert.equal(merged.report.added, 1);
+  assert.match(merged.report.years[0].skipped, /2027년 열/);
+  const ref = await appendLedgerRows(yearFile({}, YROWS, { crossRef: `'${YK}'!B2` }), [y27]);
+  assert.deepEqual(ref.report.years.map(y => !!y.skipped), [true, false]);
+  assert.deepEqual(vals(yearGrid(ref.bytes, YK)), vals(yearGrid(yr, YK)));
+  // 열을 안 끼울 때는 병합·참조가 있어도 채운다
+  assert.equal((await appendLedgerRows(yearFile({ tail: '<mergeCells count="1"><mergeCell ref="B2:C2"/></mergeCells>' }), [L])).report.years[0].added, 1);
+});
+
+test("년도별: 인쇄 제목 행을 정해 둔 시트에는 새해 열을 만들고, 인쇄 영역이 있으면 건너뛰고 알린다", async () => {
+  const named = ref => yearFile({}, YROWS, { definedName: `<definedName name="_xlnm.Print" localSheetId="1">'${YK}'!${ref}</definedName>` });
+  assert.deepEqual((await appendLedgerRows(named("$1:$1"), [y27])).report.years[0].newYears, [2027]);
+  assert.match((await appendLedgerRows(named("$A$1:$C$9"), [y27])).report.years[0].skipped, /인쇄 영역/);
+});
+
+test("년도별: 시트가 없는 파일은 예전처럼 이어 쓰고 없다고 알린다", async () => {
+  const { report } = await appendLedgerRows(base, [L]);
+  assert.deepEqual([report.added, report.years.map(y => y.skipped)], [1, ["시트가 없습니다", "시트가 없습니다"]]);
+});
+
+test("년도별(군부대): 새해 열이 생기고, 공고명에 고양이 있어도 녹색", async () => {
+  const file = makeFakeXlsx({ rows: [{ seq: 1, pn: "UMM0001-1", k: 100.4729, l: 100.4717, od: "26-12-01 11:00", ag: "제1보병사단", kPt: 8, lPt: 8 }], sheetName: MIL, sheet2: false, year: { heads: [2026], steps: STEPS, cells: { [YK]: { "B100.472": 100.4729 }, [YL]: { "B100.471": 100.4717 } } } });
+  const { bytes, report } = await appendMilitaryRows(file, [led("UMM0020-1", { ag: "국군재정관리단", pn: "전기공사//(고양시)", od: "27-01-06 11:00", od_date: "2027-01-06", ar1_text: "100.4701 (0.4701)" })]);
+  const g = yearGrid(bytes, YL);
+  assert.deepEqual(vals(g), { "2027|100.47": 100.4701, "2026|100.471": 100.4717 });
+  assert.equal(fillRgbOf(bytes, g["2027|100.47"].s), "FF92D050");
+  assert.deepEqual(report.years.map(y => [y.added, y.newYears]), [[1, [2027]], [1, [2027]]]);
 });

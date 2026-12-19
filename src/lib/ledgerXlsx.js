@@ -5,11 +5,12 @@
 import { SEED_HEADER, isG2bNotice, isD2bNotice, firstNum, firstPlaceRate, isCostFloor } from "./myLedger.js";
 
 // 시트마다 다른 것: 넣을 공고(pick), 새 행 자리(top = 2행에 끼우고 기존 행을 민다), 1등투찰율도 같은 구간·같은 발주처면 빨강으로 할지(kRed), 밀린 짝/홀 색 번호(backlog)
+// goyang: 년도별 시트에서 녹색으로 칠할 "고양"을 찾는 열(나라장터는 발주처, 군부대는 공고명까지 — 사용자 결정 2026-12-19)
 // sameYear: 이미 있는 공고를 번호+개찰 연도로 가린다(번호를 해마다 다시 쓰는 곳)
-const G2B = { pick: isG2bNotice, top: false, kRed: false, backlog: { K: 13800, L: 14931 }, sameYear: false };
+const G2B = { pick: isG2bNotice, top: false, kRed: false, backlog: { K: 13800, L: 14931 }, sameYear: false, goyang: ["D"] };
 // 군부대 엑셀은 최신이 맨 위이고, 1등투찰율의 빨강도 발주처사정율과 같은 규칙이다(사용자 파일의 빨강 80칸 전부, 사용자 요청 2026-12-19)
 // 국방전자조달 번호는 해마다 다시 쓴다(LNG0384-1이 2021년·2026년에 따로 있다)
-const D2B = { pick: isD2bNotice, top: true, kRed: true, backlog: null, sameYear: true };
+const D2B = { pick: isD2bNotice, top: true, kRed: true, backlog: null, sameYear: true, goyang: ["C", "D"] };
 const YEARLY = { main: "기초자료", sheets: ["기초자료", "발주처사정율정리"], opt: G2B, missing: "'기초자료' 시트를 찾지 못했습니다 — 년도별_나라장터자료 파일이 맞는지 확인해 주세요" };
 const MILITARY = { main: "군부대기초자료", sheets: ["군부대기초자료"], opt: D2B, missing: "'군부대기초자료' 시트를 찾지 못했습니다 — 군부대 엑셀이 맞는지 확인해 주세요" };
 const COLS = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("");
@@ -42,13 +43,17 @@ const attr = (tag, name) => (tag.match(new RegExp(`\\b${name}="([^"]*)"`)) || []
 const squash = s => String(s ?? "").replace(/\s+/g, "");
 const withS = (attrs, s) => (/\bs="\d+"/.test(attrs) ? attrs.replace(/\bs="\d+"/, `s="${s}"`) : ` s="${s}"` + attrs);
 
+// 글꼴 또는 글자 조각의 크기·빨강(FFC00000은 옛 빨강)
+const lookOf = font => ({ pt: +(attr(font.match(/<sz\b[^>]*>/)?.[0] ?? "", "val") ?? 11), red: /<color\b[^>]*rgb="FF(FF|C0)0000"/.test(font) });
+
 // 서식 표: "같은 서식인데 글자 크기·글자색·채움만 다른 것"을 찾고, 없으면 끝에 더한다
 function openStyles(xml) {
   const fm = xml.match(/<fonts\b([^>]*)>([\s\S]*?)<\/fonts>/), xm = xml.match(/<cellXfs\b([^>]*)>([\s\S]*?)<\/cellXfs>/);
   if (!fm || !xm) throw new Error("서식 표(styles.xml)를 읽지 못했습니다");
   const fonts = fm[2].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) || [];
   const xfs = xm[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g) || [];
-  const n0 = [fonts.length, xfs.length], cache = new Map();
+  const lm = xml.match(/<fills\b([^>]*)>([\s\S]*?)<\/fills>/), fills = lm?.[2].match(/<fill\b[^>]*\/>|<fill\b[^>]*>[\s\S]*?<\/fill>/g) || [];
+  const n0 = [fonts.length, xfs.length, fills.length], cache = new Map();
   const fmtCode = Object.fromEntries([...xml.matchAll(/<numFmt\b[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)].map(m => [m[1], m[2]]));
   const COMMA_BUILTIN = new Set([3, 4, 37, 38, 39, 40, 41, 42, 43, 44]); // 엑셀 기본 숫자 형식 중 천 단위 쉼표가 있는 것
   // 글꼴의 하위 항목 하나를 바꾸거나 넣는다(글꼴 안 항목은 순서가 자유롭다)
@@ -59,7 +64,11 @@ function openStyles(xml) {
   };
   const setAttr = (xf, name, v) => (new RegExp(`\\b${name}="`).test(xf) ? xf.replace(new RegExp(`\\b${name}="[^"]*"`), `${name}="${v}"`) : xf.replace(/^<xf\b/, `<xf ${name}="${v}"`));
   const xfAt = s => { const xf = xfs[s]; if (!xf) throw new Error("서식 번호 " + s + "가 서식 표에 없습니다"); return xf; };
+  const fontOf = s => fonts[+(attr(xfAt(s), "fontId") ?? 0)] ?? "<font/>";
   return {
+    look: s => lookOf(fontOf(s)),
+    fontName: s => attr(fontOf(s).match(/<name\b[^>]*>/)?.[0] ?? "", "val") ?? "Calibri",
+    fillId: fill => { const i = fills.indexOf(fill); return i < 0 ? fills.push(fill) - 1 : i; },
     fillOf: s => +(attr(xfAt(s), "fillId") ?? 0),
     // 천 단위 쉼표가 있는 숫자 형식이면 그 번호, 아니면 null
     commaFmt: s => { const id = +(attr(xfAt(s), "numFmtId") ?? 0); return COMMA_BUILTIN.has(id) || (fmtCode[id] ?? "").includes(",") ? id : null; },
@@ -90,9 +99,10 @@ function openStyles(xml) {
     },
     // 바뀐 것이 없으면 null
     save() {
-      if (fonts.length === n0[0] && xfs.length === n0[1]) return null;
+      if (fonts.length === n0[0] && xfs.length === n0[1] && fills.length === n0[2]) return null;
       const count = (attrs, n) => (/\bcount="\d+"/.test(attrs) ? attrs.replace(/\bcount="\d+"/, `count="${n}"`) : attrs);
       return xml.replace(fm[0], () => `<fonts${count(fm[1], fonts.length)}>${fonts.join("")}</fonts>`)
+        .replace(lm?.[0] ?? "", () => (lm ? `<fills${count(lm[1], fills.length)}>${fills.join("")}</fills>` : ""))
         .replace(xm[0], () => `<cellXfs${count(xm[1], xfs.length)}>${xfs.join("")}</cellXfs>`);
     },
   };
@@ -113,7 +123,7 @@ function cellsOf(row, want) {
     if (want && !want.has(c[1])) continue;
     const t = attr(c[2], "t"), s = attr(c[2], "s"), inner = c[3] || "";
     const raw = t === "inlineStr" ? [...inner.matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(x => x[1]).join("") : (inner.match(/<v>([^<]*)<\/v>/) || [])[1];
-    out[c[1]] = { at: row.start + row.open.length + c.index, head: `<c r="${c[1]}${row.r}"`, attrs: c[2], s: s == null ? null : +s, t, raw };
+    out[c[1]] = { at: row.start + row.open.length + c.index, head: `<c r="${c[1]}${row.r}"`, attrs: c[2], s: s == null ? null : +s, t, raw, inner };
   }
   return out;
 }
@@ -318,6 +328,158 @@ function appendToSheet(name, xml, sst, styles, ledgerRows, resizeFrom, opt) {
   return { info, pns: fresh.map(f => f.r.pn_no), notReady, notComputable, xml: nh + nb + nt };
 }
 
+// ── 년도별 두 시트: A열 = 0.001 구간, 1행 = 개찰 연도(큰 해가 왼쪽), 칸 = 그 해·그 구간의 값들(4자리, 쉼표) — 사용자 요청 2026-12-19
+// 이어 쓴 뒤의 기초자료를 정답으로 삼아 다른 칸만 고친다. 값·크기·빨강이 이미 같은 칸은 글자 하나 건드리지 않는다
+const YEAR_SHEETS = [["K", "1등투찰율_년도별"], ["L", "발주처사정율_년도별"]];
+const GREEN = '<color rgb="FF92D050"/>', PINK = '<color theme="5" tint="0.59999389629810485"/>';
+const solid = c => `<fill><patternFill patternType="solid">${c.replace("<color", "<fgColor")}<bgColor indexed="64"/></patternFill></fill>`;
+const YEAR_FILLS = { g: solid(GREEN), r: solid(PINK), b: `<fill><gradientFill degree="0"><stop position="0">${GREEN}</stop><stop position="1">${PINK}</stop></gradientFill></fill>` };
+const colNum = s => [...s].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+const colName = n => (n > 26 ? colName(Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + ((n - 1) % 26));
+const to4 = v => (Math.round(v * 1e4) / 1e4).toFixed(4);
+const NUM_LIST = /^\s*\d+(\.\d+)?(\s*,\s*\d+(\.\d+)?)*\s*$/;
+// 개찰일 → 연도. 글자 "26-12-07 …"·"2026-12-07", 엑셀 날짜 숫자(글자로 든 것도). 못 읽으면 null
+function openYear(c, sst) {
+  const s = (textOf(c, sst) ?? "").trim(), m = s.match(/^(?:20)?(\d\d)[-./]/);
+  if (m) return 2000 + +m[1];
+  return /^\d{5}(\.\d+)?$/.test(s) ? new Date(Math.round((+s - 25569) * 864e5)).getUTCFullYear() : null;
+}
+// 기초자료의 값 칸들(파일 순서)
+function yearItems(mainXml, sst, styles, opt) {
+  const out = { K: [], L: [] };
+  for (const row of scanRows(mainXml.slice(mainXml.indexOf("<sheetData>") + 11, mainXml.indexOf("</sheetData>")))) {
+    if (row.r === 1) continue;
+    const cs = cellsOf(row, WANT), pn = (textOf(cs.B, sst) || "").trim();
+    if (!pn) continue;
+    const it = { pn, y: openYear(cs.F, sst), green: opt.goyang.some(c => (textOf(cs[c], sst) || "").includes("고양")), big: +(textOf(cs.G, sst) ?? "").replace(/,/g, "") >= BIG_BA };
+    for (const col of ["K", "L"]) { const v = numOf(cs[col]); if (v != null) out[col].push({ ...it, u: rateBucket3(v), t: to4(v), ...styles.look(cs[col].s ?? 0) }); }
+  }
+  return out;
+}
+// lastYear: 새로 만들 수 있는 가장 큰 해(대장의 개찰일) — 개찰일 오타가 먼 미래의 열을 만들지 않게. isNew: 이번에 넣은 공고인지
+// 돌려주는 값: { info, xml(바뀐 것이 없으면 null) }
+async function fillYearSheet(name, xml, items, { sst, siXml, styles, lastYear, isNew, isReferenced }) {
+  const info = { name, added: 0, removed: 0, changed: 0, newYears: [], undated: [], outside: [], blocked: [], skipped: null };
+  const skip = why => ({ info: { ...info, newYears: [], undated: [], outside: [], skipped: why }, xml: null });
+  const sd0 = xml.indexOf("<sheetData>"), sd1 = xml.indexOf("</sheetData>");
+  if (sd0 < 0 || sd1 < 0) return skip("자료 행이 없습니다");
+  let head = xml.slice(0, sd0 + 11);
+  const body = xml.slice(sd0 + 11, sd1), tail = xml.slice(sd1), rows = scanRows(body);
+  if (rows.length !== (body.match(/<row[ >/]/g) || []).length) return skip("행을 읽지 못했습니다");
+  const grid = rows.map(row => ({ row, cells: new Map(Object.entries(cellsOf(row)).map(([c, x]) => [colNum(c), x])) }));
+  const header = grid.find(g => g.row.r === 1)?.cells ?? new Map();
+  const colOf = new Map(); // 연도 → 지금 열
+  for (const [n, c] of header) { const y = +(textOf(c, sst) ?? ""); if (n > 1 && y >= 2000 && y < 2100 && !colOf.has(y)) colOf.set(y, n); }
+  if (!colOf.size) return skip("1행에 연도가 없습니다");
+  const bucketRow = new Map(); // 0.001 구간 → 그 행
+  for (const g of grid) { const a = g.cells.get(1), v = g.row.r > 1 && a ? +(textOf(a, sst) ?? "") : 0, u = Math.round(v * 1000); if (u > 0 && !bucketRow.has(u)) { bucketRow.set(u, g); g.u = u; } }
+  const votes = new Map();
+  for (const g of bucketRow.values()) for (const n of colOf.values()) { const c = g.cells.get(n); if (c?.raw != null && c.s != null) votes.set(c.s, (votes.get(c.s) || 0) + 1); }
+  const tmpl = [...votes].reduce((a, b) => (!a || b[1] > a[1] ? b : a), null)?.[0];
+  if (tmpl == null) return skip("값이 든 칸이 없어 칸 서식을 정하지 못했습니다");
+
+  const partsOf = c => { const s = textOf(c, sst); return s != null && NUM_LIST.test(s) ? s.split(",").map(x => to4(+x)) : []; };
+  const minYear = Math.min(...colOf.keys()), maxYear = Math.max(lastYear, ...colOf.keys());
+  const want = new Map(), key = (u, y) => u + "|" + y, put = it => (want.get(key(it.u, it.y)) || want.set(key(it.u, it.y), []).get(key(it.u, it.y))).push(it);
+  const lost = [];
+  for (const it of items) {
+    if (!bucketRow.has(it.u)) { if (isNew(it.pn)) info.outside.push(it.pn); continue; }
+    if (it.y >= minYear && it.y <= maxYear) put(it); else lost.push(it);
+  }
+  // 개찰일로 연도를 알 수 없는 행: 그 구간의 어느 해 칸에 임자 없는 같은 값이 이미 있으면 그 해로 본다
+  const count = (list, t) => list.filter(x => x === t).length;
+  for (const it of lost) {
+    const g = bucketRow.get(it.u), y = [...colOf.keys()].find(q => count(partsOf(g.cells.get(colOf.get(q))), it.t) > count((want.get(key(it.u, q)) || []).map(x => x.t), it.t));
+    if (y) put({ ...it, y }); else info.undated.push(it.pn);
+  }
+
+  // 새해 열: 그보다 작은 해 가운데 가장 왼쪽 열 자리에 끼우고, 그 열부터 오른쪽으로 민다
+  const oldAt = new Map([...colOf].map(([y, n]) => [n, y])), inserted = [], moved = n => inserted.reduce((m, p) => (m >= p ? m + 1 : m), n);
+  info.newYears = [...new Set([...want.values()].map(v => v[0].y))].filter(y => !colOf.has(y)).sort((a, b) => a - b);
+  if (info.newYears.length) {
+    const what = `${info.newYears.join("·")}년 열을 만들지 못했습니다`;
+    const block = tail.match(/<(autoFilter|mergeCells|conditionalFormatting|dataValidations|hyperlinks|drawing|legacyDrawing|tableParts|extLst)\b/);
+    if (block || body.includes("<f")) return skip(`${what} — 이 시트의 필터·병합·메모·조건부 서식·수식을 지우고 다시 해 주세요`);
+    if (await isReferenced(name, true)) return skip(`${what} — 다른 시트의 수식이나 인쇄 영역·이름이 이 시트를 가리키고 있습니다`);
+  }
+  const styleOfHeader = new Map();
+  for (const y of info.newYears) {
+    const below = [...colOf].filter(([q]) => q < y).reduce((a, b) => (b[1] < a[1] ? b : a)), p = below[1];
+    styleOfHeader.set(y, styleOfHeader.get(below[0]) ?? header.get([...oldAt].find(([, q]) => q === below[0])?.[0])?.s);
+    for (const [q, n] of colOf) if (n >= p) colOf.set(q, n + 1);
+    colOf.set(y, p);
+    inserted.push(p);
+    head = head.replace(/<col\b[^>]*>/g, m => { const a = +attr(m, "min"), b = +attr(m, "max"); return b < p ? m : m.replace(/\bmin="\d+"/, `min="${a > p ? a + 1 : a}"`).replace(/\bmax="\d+"/, `max="${b + 1}"`); })
+      .replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"\/>/, (m, a, c, r) => `<dimension ref="${a}:${colName(colNum(c) + 1)}${r}"/>`);
+  }
+
+  // 지금 칸의 값마다 크기·빨강. 엑셀은 칸 서식과 같은 첫 조각의 서식을 생략한다
+  const looksOf = c => {
+    const own = styles.look(c.s ?? 0), runs = (c.t === "s" ? siXml[+c.raw] ?? "" : c.inner).match(/<r>[\s\S]*?<\/r>/g);
+    if (!runs) return partsOf(c).map(() => own);
+    return runs.flatMap(x => { const l = x.includes("<rPr>") ? lookOf(x) : own; return [...x.matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("").split(",").filter(q => q.trim()).map(() => l); });
+  };
+  const widthOf = n => { const c = (head.match(/<col\b[^>]*>/g) || []).find(m => +attr(m, "min") <= n && n <= +attr(m, "max")); return +((c && attr(c, "width")) ?? 9) * 7 + 5; };
+  const px = new Map([...colOf].map(([y, n]) => [y, widthOf(n)]));
+  const baseHeight = +(attr(head.match(/<sheetFormatPr\b[^>]*>/)?.[0] ?? "", "defaultRowHeight") ?? 15);
+  // 줄 바꿈을 어림해 모두 보이는 행 높이(pt). 숫자 폭은 글자 크기의 약 절반
+  const heightOf = (v, width) => {
+    let w = 0, line = 0, sum = 0;
+    for (const z of v) { const tw = z.pt * 5.4; if (w && w + tw > width - 8) { sum += line; w = 0; line = 0; } w += tw + z.pt; line = Math.max(line, z.pt * 1.35); }
+    return sum + line;
+  };
+  const years = [...colOf.keys()], out = [], expect = new Map();
+  let pos = 0;
+  for (const { row, cells, u } of grid) {
+    const next = []; // [열, 칸 XML]
+    let dirty = inserted.length > 0, high = 0;
+    const keep = (n, c) => next.push([moved(n), `<c r="${colName(moved(n))}${row.r}"${c.attrs}${c.inner ? `>${c.inner}</c>` : "/>"}`]);
+    for (const [n, c] of cells) if (u == null || !oldAt.has(n)) keep(n, c);
+    if (row.r === 1) for (const y of info.newYears) { const s = styleOfHeader.get(y); next.push([colOf.get(y), `<c r="${colName(colOf.get(y))}1"${s == null ? "" : ` s="${s}"`}><v>${y}</v></c>`]); }
+    if (u != null) for (const y of years) {
+      const n = [...oldAt].find(([, q]) => q === y)?.[0], c = cells.get(n), has = c ? partsOf(c) : [], v = (want.get(key(u, y)) || []).sort((a, b) => a.t - b.t);
+      if (c && c.raw != null && !has.length && (textOf(c, sst) ?? "").trim()) { keep(n, c); if (v.length) info.blocked.push(`${y}년 ${(u / 1000).toFixed(3)}`); continue; }
+      const now = v.map(x => x.t), same = has.slice().sort((a, b) => a - b).join() === now.join();
+      if (now.length) expect.set(colOf.get(y) + "|" + row.r, now.join(", "));
+      high = Math.max(high, heightOf(v, px.get(y)));
+      if (same && has.join() === now.join() && (!c || looksOf(c).map(l => l.pt + ":" + l.red).join() === v.map(l => l.pt + ":" + l.red).join())) { if (c) keep(n, c); continue; }
+      dirty = true; info.changed++;
+      for (const t of new Set([...has, ...now])) { const d = count(now, t) - count(has, t); if (d > 0) info.added += d; else info.removed -= d; }
+      if (!v.length) continue;
+      const green = v.some(x => x.green), big = v.some(x => x.big), kind = green && big ? "b" : green ? "g" : big ? "r" : null;
+      const lead = v.reduce((a, b) => (b.pt > a.pt ? b : a));
+      // 값은 그대로이고 크기·빨강만 달라졌으면 지금 채움(손으로 칠한 색일 수 있다)을 둔다
+      const s = styles.variant(c?.s ?? tmpl, lead.pt, same ? null : kind ? styles.fillId(YEAR_FILLS[kind]) : 0, lead.red), open = `<c r="${colName(colOf.get(y))}${row.r}" s="${s}"`;
+      const mixed = v.some(x => x.pt !== v[0].pt || x.red !== v[0].red);
+      next.push([colOf.get(y), v.length === 1 ? `${open}><v>${now[0]}</v></c>`
+        : !mixed ? `${open} t="inlineStr"><is><t>${now.join(", ")}</t></is></c>`
+          : `${open} t="inlineStr"><is>${v.map((x, i) => `<r><rPr><sz val="${x.pt}"/><color rgb="${x.red ? "FFFF0000" : "FF000000"}"/><rFont val="${styles.fontName(s)}"/></rPr><t xml:space="preserve">${x.t}${i < v.length - 1 ? ", " : ""}</t></r>`).join("")}</is></c>`]);
+    }
+    if (!dirty) continue;
+    let open = row.open.replace(/\s*\/>$/, ">").replace(/ spans="[^"]*"/, "");
+    const ht = Math.min(409, Math.ceil(high + 2));
+    if (high > baseHeight && ht > +(attr(open, "ht") ?? 0)) open = open.replace(/ (ht|customHeight)="[^"]*"/g, "").replace(/>$/, ` ht="${ht}" customHeight="1">`);
+    out.push(body.slice(pos, row.start), open, next.sort((a, b) => a[0] - b[0]).map(x => x[1]).join(""), "</row>");
+    pos = row.end;
+  }
+  if (!out.length) return { info, xml: null };
+  const nb = out.join("") + body.slice(pos);
+
+  // 자체 점검: 다시 읽어 연도 칸의 값이 기초자료와 모두 같은지
+  const inYear = new Set(colOf.values());
+  const bucketRows = new Set([...bucketRow.values()].map(g => g.row.r));
+  for (const row of scanRows(nb)) {
+    if (!bucketRows.has(row.r)) continue;
+    for (const [c, x] of Object.entries(cellsOf(row))) {
+      const k = colNum(c) + "|" + row.r;
+      if (inYear.has(colNum(c)) && partsOf(x).length && partsOf(x).join(", ") !== expect.get(k)) throw new Error(`자체 점검 실패('${name}' 시트): ${c}${row.r} 칸이 기초자료와 다릅니다 — 파일을 만들지 않았습니다`);
+      expect.delete(k);
+    }
+  }
+  if (expect.size) throw new Error(`자체 점검 실패('${name}' 시트): 빠진 칸 ${expect.size}개 — 파일을 만들지 않았습니다`);
+  return { info, xml: head + nb + tail };
+}
+
 // ── zip: 바뀐 항목만 다시 압축하고 나머지는 압축된 바이트를 그대로 옮긴다.
 // 통째로 풀었다 다시 묶으면(SheetJS CFB) 13MB 파일이 39MB·30초가 되고, 손대지 않은 시트의 바이트도 달라진다.
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
@@ -391,7 +553,8 @@ async function writeZip(b, zip, changed) {
 // bytes: 사용자가 고른 xlsx(Uint8Array). ledgerRows: 대장 행(myLedger.js의 LedgerRow).
 // resizeFrom: 이 번호부터의 기존 행도 발주처사정율 크기·빨강을 다시 맞춘다. 안 주면 대장에서 앱으로 처음 들어온 행의 번호
 // — 그 앞은 기준 파일(손으로 맞춘 판)이라 두고, 그 뒤는 손으로 붙여 넣은 행이 섞여도 이어 쓸 때마다 맞춘다.
-// → { bytes(바뀐 것이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable } }
+// → { bytes(바뀐 것이 없으면 받은 것 그대로), report: { added, pns, sheets:[{name,added,bumped,firstRow,lastRow,skipped}], notReady, notComputable,
+//   years: 년도별 두 시트 [{ name, added(넣은 값), removed(뺀 값), changed(바뀐 칸), newYears, undated(연도를 모르는 공고), outside(구간 밖 새 공고), blocked(손으로 쓴 글자가 있어 값을 못 넣은 칸), skipped }] } }
 const firstAppSeq = rows => rows.reduce((m, r) => (r.source === "myres" && r.seq_no != null && (m == null || r.seq_no < m) ? r.seq_no : m), null);
 export const appendLedgerRows = (bytes, ledgerRows, { resizeFrom = firstAppSeq(ledgerRows) } = {}) => appendTo(bytes, ledgerRows, YEARLY, resizeFrom);
 // 군부대 엑셀: 국방전자조달 공고를 "군부대기초자료" 2행부터 최신순으로 끼우고 기존 행은 아래로 민다(사용자 요청 2026-12-16). 다시 맞출 번호대는 없다
@@ -410,14 +573,20 @@ async function appendTo(bytes, ledgerRows, { main: MAIN, sheets: SHEETS, opt, mi
     return target ? (target.startsWith("/") ? target.slice(1) : "xl/" + target) : null;
   };
   const sstXml = (await text("xl/sharedStrings.xml")) || "";
-  const sst = (sstXml.match(/<si\/>|<si>[\s\S]*?<\/si>/g) || []).map(si => unesc([...si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("")));
+  const siXml = sstXml.match(/<si\/>|<si>[\s\S]*?<\/si>/g) || [];
+  const sst = siXml.map(si => unesc([...si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map(m => m[1]).join("")));
   const styles = openStyles(stylesXml);
-  // 행을 밀었으면: 이 시트를 가리키는 이름·다른 시트 수식은 따라 밀지 못하니 거부하고, 계산 순서(calcChain)의 이 시트 칸 주소는 함께 민다
-  const followShift = async (name, k) => {
-    const tags = wb.match(/<sheet\b[^>]*>/g) || [], nameOf = t => unesc(attr(t, "name") ?? "");
+  const tags = wb.match(/<sheet\b[^>]*>/g) || [], nameOf = t => unesc(attr(t, "name") ?? "");
+  // byCols: 열을 끼울 때 — 행만 가리키는 이름(인쇄 제목 행 $1:$1)은 어긋나지 않으니 뺀다
+  const isReferenced = async (name, byCols) => {
     const refRe = new RegExp(`'?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'?!`);
     const others = await Promise.all(tags.filter(t => nameOf(t) !== name).map(t => sheetPath(nameOf(t))).filter(Boolean).map(text));
-    if ([wb, ...others].some(t => t && refRe.test(unesc(t)))) throw new Error(`'${name}' 시트를 다른 시트나 이름이 참조하고 있어 행을 밀 수 없습니다 — 파일을 만들지 않았습니다`);
+    const book = byCols ? wb.replace(/<definedName\b[^>]*>[^<]*!\$\d+:\$\d+<\/definedName>/g, "") : wb;
+    return [book, ...others].some(t => t && refRe.test(unesc(t)));
+  };
+  // 행을 밀었으면: 이 시트를 가리키는 이름·다른 시트 수식은 따라 밀지 못하니 거부하고, 계산 순서(calcChain)의 이 시트 칸 주소는 함께 민다
+  const followShift = async (name, k) => {
+    if (await isReferenced(name)) throw new Error(`'${name}' 시트를 다른 시트나 이름이 참조하고 있어 행을 밀 수 없습니다 — 파일을 만들지 않았습니다`);
     const cc = await text("xl/calcChain.xml"), id = attr(tags.find(t => nameOf(t) === name), "sheetId");
     if (!cc) return;
     let cur = null; // i가 없는 칸은 앞 칸과 같은 시트
@@ -425,7 +594,7 @@ async function appendTo(bytes, ledgerRows, { main: MAIN, sheets: SHEETS, opt, mi
   };
 
   const sheets = [], changed = new Map();
-  let main = null;
+  let main = null, mainXml = null;
   for (const name of SHEETS) {
     const path = sheetPath(name), xml = path && await text(path);
     if (!xml) {
@@ -439,11 +608,20 @@ async function appendTo(bytes, ledgerRows, { main: MAIN, sheets: SHEETS, opt, mi
       sheets.push({ name, added: 0, bumped: 0, firstRow: null, lastRow: null, skipped: res.skipped });
       continue;
     }
-    if (name === MAIN) main = res;
+    if (name === MAIN) { main = res; mainXml = res.xml ?? xml; }
     sheets.push(res.info);
     if (res.xml) changed.set(path, res.xml);
   }
-  const report = { added: main.info.added, pns: main.pns, sheets, notReady: main.notReady, notComputable: main.notComputable };
+  const items = yearItems(mainXml, sst, styles, opt), news = new Set(main.pns), years = [];
+  const lastYear = ledgerRows.reduce((m, r) => Math.max(m, +(r.od_date || "").slice(0, 4) || 0), 0);
+  for (const [col, name] of YEAR_SHEETS) {
+    const path = sheetPath(name), xml = path && await text(path);
+    if (!xml) { years.push({ name, added: 0, removed: 0, changed: 0, newYears: [], undated: [], outside: [], blocked: [], skipped: "시트가 없습니다" }); continue; }
+    const res = await fillYearSheet(name, xml, items[col], { sst, siXml, styles, lastYear, isNew: pn => news.has(pn), isReferenced });
+    years.push(res.info);
+    if (res.xml) changed.set(path, res.xml);
+  }
+  const report = { added: main.info.added, pns: main.pns, sheets, years, notReady: main.notReady, notComputable: main.notComputable };
   if (!changed.size) return { bytes, report };
   if (opt.top && main.info.added) await followShift(MAIN, main.info.added);
   const stylesOut = styles.save();
