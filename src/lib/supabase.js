@@ -20,18 +20,20 @@ export const BID_RECORDS_COLS="id,pn,pn_no,ag,at,ep,ba,av,xp,floor_price,ar1,co,
 // 전송 최적화 2: 순차 66회 → 동시성 제한 병렬 페치 (모바일 벽시계 단축).
 // 완전성 보장: 종료조건은 원본과 동일(페이지<PAGE이면 끝 — 1000캡이라 마지막 페이지만 <1000).
 // 페이지 실패는 1회 재시도 후 throw → 부분 로드(통계 오염) 대신 호출부 에러 처리로 넘김.
+// 목록 한 번 받기 — 1회 재시도 후 throw. 실패를 빈 배열로 돌려주면 호출부가 "0건"으로 알고 화면과 저장본을 비운다(2026-12-19)
+const fetchRows=async(path)=>{
+  for(let attempt=0;attempt<2;attempt++){
+    try{const res=await authedFetch(path);
+      if(res.ok){const rows=await res.json();if(Array.isArray(rows))return rows;}
+    }catch(e){/* 재시도 */}
+  }
+  throw new Error(path.split("?")[0]+" 로드 실패");
+};
 export async function sbFetchAll(){
   const PAGE=1000;       // == PostgREST max-rows 캡 (상향 불가)
   const CONC=6;          // 동시 요청 수 (모바일/연결 한도 고려)
   const base="/rest/v1/bid_records?select="+BID_RECORDS_COLS+"&order=od.desc";
-  const fetchPage=async(offset)=>{
-    for(let attempt=0;attempt<2;attempt++){
-      try{const res=await authedFetch(base+"&offset="+offset+"&limit="+PAGE);
-        if(res.ok){const rows=await res.json();if(Array.isArray(rows))return rows;}
-      }catch(e){/* 재시도 */}
-    }
-    throw new Error("bid_records page offset="+offset+" 로드 실패");
-  };
+  const fetchPage=offset=>fetchRows(base+"&offset="+offset+"&limit="+PAGE);
   // 1) 첫 페이지 순차 — 토큰 갱신(401 재시도)을 1회로 수렴시켜 병렬 레이스 방지
   const first=await fetchPage(0);
   let all=first.slice();
@@ -96,7 +98,12 @@ export async function sbSavePredictions(preds){const BATCH=50;const skipped=new 
 // order에 고유 tiebreaker(id) 필수: created_at 동률(배치 임포트 50건씩)이 offset 페이지 경계에 걸치면
 // created_at.desc 단독 정렬은 비결정적이라 같은 row가 두 페이지에 중복 페치됨 → 예측 리스트 중복 행 버그.
 // id 보조정렬로 전역 결정적 순서 보장 + 마지막에 id dedup(안전망).
-export async function sbFetchPredictions(){try{const PAGE=1000;let all=[],offset=0;while(true){const res=await authedFetch("/rest/v1/bid_predictions?select=*&order=created_at.desc,id.desc&offset="+offset+"&limit="+PAGE);if(!res.ok)return[];const rows=await res.json();if(!Array.isArray(rows))return all;all=all.concat(rows);if(rows.length<PAGE)break;offset+=PAGE}const seen=new Set();return all.filter(p=>seen.has(p.id)?false:(seen.add(p.id),true))}catch(e){return[]}}
+export async function sbFetchPredictions(){
+  const PAGE=1000,all=[];
+  for(let offset=0;;offset+=PAGE){
+    const rows=await fetchRows("/rest/v1/bid_predictions?select=*&order=created_at.desc,id.desc&offset="+offset+"&limit="+PAGE);
+    all.push(...rows);if(rows.length<PAGE)break}
+  const seen=new Set();return all.filter(p=>seen.has(p.id)?false:(seen.add(p.id),true))}
 
 // 자동 매칭: bid_predictions.pn_no → bid_records.pn_no (날짜 검증 필수)
 // Phase 21: pn_no prefix fallback 매칭 추가 (지자체 접미사 -000/-001/-002 대응)
@@ -689,7 +696,7 @@ export async function sbFetchV8Predictions(){
 // 나라장터 공고 목록 (bid_notices)
 // 2026-10-22: 개찰 예정 + (경기 지역 OR 자격 키워드)만 서버에서 필터 — 이전엔 가장 오래된 1,000건만 로드돼 예정 공고가 0건으로 보였다.
 export async function sbFetchNotices(){
-  try{const res=await authedFetch(buildNoticesQuery(new Date().toISOString(),NOTICE_REGIONS,loadKeywords()));if(!res.ok)return[];return await res.json()}catch(e){return[]}
+  return fetchRows(buildNoticesQuery(new Date().toISOString(),NOTICE_REGIONS,loadKeywords()));
 }
 // G2B 양식 자동 수집 완성 행(g2b_auto_sheet, 읽기 전용) — G2B 양식·투찰 카드 1위 이력 전용. 실패하면 빈 배열.
 const G2B_AUTO_COLS="id,bid_ntce_no,bid_ntce_ord,status,purpose,excel_record_id,trade_elec,od,pn,ag,canonical_ag,at,ba,av,xp,fr,bp,co,co_no,pc,ar1,br1,floor_price";

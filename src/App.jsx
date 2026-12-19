@@ -361,6 +361,7 @@ export default function App(){
   const[search,setSearch]=useState("");const[agSch,setAgSch]=useState("");const[eF,setEF]=useState("all");const[atF,setAtF]=useState("all");
   const[dataPage,setDataPage]=useState(0);const[dbLoading,setDbLoading]=useState(true);
   const[syncing,setSyncing]=useState(true);const syncingRef=useRef(true);useEffect(()=>{syncingRef.current=syncing},[syncing]); // 캐시로 먼저 띄운 뒤 최신 동기화 중
+  const snapPredsRef=useRef(null); // 화면의 예측이 지난 접속 스냅샷 그대로인지 구별 — 그대로면 자동 저장을 하지 않는다
   const[hideAbnormal,setHideAbnormal]=useState(false); // D-1: 비정상 데이터 필터
   const[predResults,setPredResults]=useState([]);
   const[predictions,setPredictions]=useState([]);
@@ -603,7 +604,7 @@ export default function App(){
       setPredictions(preds||[]);setBidDetails(dets||[]);setAgAss(agStats||{});
       // 자동 매칭 시도
       const matched=await sbMatchPredictions(preds,rows);
-      if(matched>0){const updPreds=await sbFetchPredictions();setPredictions(updPreds)}
+      if(matched>0)setPredictions(await sbFetchPredictions().catch(()=>preds));
       // ★ v7 a-R2: 매칭된 예측의 strategy_log outcome 백필 (최근 60일)
       if(matched>0){try{
         const since=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
@@ -637,7 +638,7 @@ export default function App(){
     const applyApr=apr=>{const aprMap={};(apr||[]).forEach(r=>{aprMap[r.ag]=r});setAgencyPred(aprMap)};
     // 스냅샷은 아직 서버 응답이 오지 않은 항목만 채운다(got = 이미 최신으로 채운 항목)
     const applySnap=(v,got)=>{const no=k=>!got.has(k);
-      if(no("preds"))applyPreds(v.preds);if(no("dets"))applyDets(v.dets);if(no("agStats"))setAgAss(v.agStats||{});
+      if(no("preds")){snapPredsRef.current=v.preds;applyPreds(v.preds)}if(no("dets"))applyDets(v.dets);if(no("agStats"))setAgAss(v.agStats||{});
       if(no("pbm")&&v.pbm)setPredBiasMap(v.pbm);if(no("acc")&&v.acc)setAccuracyMap(v.acc);if(no("fb")&&v.fb)setFloorBench(v.fb);
       if(no("wd")&&v.wd)setWin1stDistMap(v.wd);if(no("bf")&&v.bf)setBasegFinetune(v.bf);if(no("apr"))applyApr(v.apr);if(no("nots"))setNotices(v.nots||[])};
 
@@ -645,9 +646,11 @@ export default function App(){
     const pCached=readCachedRows(),pSnap=kvGet(BOOT_SNAPSHOT_KEY);
     const got=new Set();let shownRows=null;const mark=(k,f)=>x=>{got.add(k);return f(x)};
     const v={};
+    // 못 받은 목록은 비우지 않고 지난 접속 것을 그대로 둔다. v에도 안 담겨 아래에서 스냅샷을 덮지 않는다
+    const failed=[];const loadFailed=name=>{failed.push(name);setMsg({type:"err",text:`최신 ${failed.join("·")} 목록을 받지 못했습니다 — 지난번에 받은 목록이 보일 수 있으니 잠시 후 브라우저를 새로 고쳐 주세요`})};
     const pAll=Promise.all([
       sbFetchAllCached(pCached).then(mark("recs",rows=>{if(rows!==shownRows)applyRecs(rows)})).catch(e=>setMsg({type:"err",text:"DB 로드 실패: "+e.message})),
-      sbFetchPredictions().then(mark("preds",p=>{v.preds=p;applyPreds(p)})).catch(()=>setPredictions([])),
+      sbFetchPredictions().then(mark("preds",p=>{v.preds=p;applyPreds(p)})).catch(()=>loadFailed("예측")),
       sbFetchDetails().then(mark("dets",d=>{v.dets=d;applyDets(d)})).catch(()=>setBidDetails([])),
       sbFetchAgAssumedStats().then(mark("agStats",a=>{v.agStats=a;setAgAss(a||{})})).catch(()=>setAgAss({})),
       sbFetchPredBiasMap().then(mark("pbm",x=>{v.pbm=x;if(x)setPredBiasMap(x)})).catch(()=>{}),
@@ -655,7 +658,7 @@ export default function App(){
       sbFetchFloorBench().then(mark("fb",x=>{v.fb=x;if(x)setFloorBench(x)})).catch(()=>{}),
       sbFetchAgencyPredictor().then(mark("apr",x=>{v.apr=x;applyApr(x)})).catch(()=>setAgencyPred({})),
       // 나라장터 공고 로드
-      sbFetchNotices().then(mark("nots",x=>{v.nots=x;setNotices(x||[])})).catch(()=>setNotices([])),
+      sbFetchNotices().then(mark("nots",x=>{v.nots=x;setNotices(x)})).catch(()=>loadFailed("공고")),
       G2B_AUTO_SHOW?sbFetchG2BAuto().then(mark("g2b",setG2bAuto)).catch(()=>setG2bAuto([])):null,
     ]);
     try{
@@ -770,7 +773,7 @@ export default function App(){
         // ★ v7 a-R2: 결과가 아직 없는 예측만 snapshot 기록 — 결과 나온 예측의 "예측 당시 값"을 덮지 않는다 (UPSERT, 실패는 경고만)
         try{await sbRecordSnapshots(newPreds.filter(p=>p.match_status==="pending").map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
       }
-      if(matched>0){const updPreds=await sbFetchPredictions();setPredictions(updPreds);setMsg({type:"ok",text:`업로드 완료 · ${matched}건 예측 자동 매칭 · 신규 ${newPreds.length}건`})}
+      if(matched>0){setPredictions(await sbFetchPredictions().catch(()=>newPreds));setMsg({type:"ok",text:`업로드 완료 · ${matched}건 예측 자동 매칭 · 신규 ${newPreds.length}건`})}
       else{setPredictions(preds);if(!logs.some(l=>l.type==="err"))setMsg({type:"ok",text:`업로드 완료 · 신규 ${newPreds.length}건`})}
     }catch(e){setMsg({type:"err",text:"DB 재로드 실패"})}
     setBusy(false)},[refreshStats,allS,bidDetails,agencyPred,floorBench,agAss,ownScore,adjHist,pcDistMap]);
@@ -820,11 +823,10 @@ export default function App(){
       // 저장된 건만 화면 결과에 반영 — 이미 매칭돼 보호된 건은 재계산값을 띄우지 않는다(DB 값과 화면이 어긋나지 않게)
       const shown=totalResults.filter(r=>!protectedKeys.has(r.dedup_key));
       setPredResults(prev=>{const dkSet=new Set(shown.map(r=>r.dedup_key));const kept=prev.filter(p=>!dkSet.has(p.dedup_key));return[...kept,...shown]});
-      const preds=await sbFetchPredictions();setPredictions(preds);
-      const newPreds=preds; // 이름과 달리 예측 전부
-      if(newPreds.length>0){
+      const preds=await sbFetchPredictions().catch(()=>null); // 저장은 끝났다 — 목록만 못 받으면 이전 목록을 둔다
+      if(preds){setPredictions(preds);
         // ★ v7 a-R2: 결과가 아직 없는 예측만 snapshot 기록 — 결과 나온 예측의 "예측 당시 값"을 덮지 않는다 (UPSERT, 실패는 경고만)
-        try{await sbRecordSnapshots(newPreds.filter(p=>p.match_status==="pending").map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
+        try{await sbRecordSnapshots(preds.filter(p=>p.match_status==="pending").map(p=>p.id))}catch(e){console.warn("snapshot 실패:",e.message)}
       }
     }
     const summary=files.length===1?logs[0]?.ok?`${totalResults.length}건 예측 완료 · DB 저장`:logs[0]?.msg
@@ -960,7 +962,7 @@ export default function App(){
   const v2BackfillDone=useRef(null); // null | ownScore 값 저장
   useEffect(()=>{
     if(v2BackfillDone.current===ownScore)return; // 같은 score로 이미 실행됨
-    if(syncing)return; // 첫 로드 동기화 전 입력은 지난 접속 스냅샷 — 저장되는 값이라 최신으로 바뀐 뒤 계산
+    if(syncing||predictions===snapPredsRef.current)return; // 지난 접속 스냅샷(동기화 전이거나 받기 실패) — 저장되는 값이라 최신으로 바뀐 뒤 계산
     if(!Object.keys(win1stDistMap?.agBa||{}).length&&!Object.keys(win1stDistMap?.at||{}).length)return;
     if(!predictions||!predictions.length)return;
     // NULL≡20 동치 규칙: stale row 감지 — bid1st_v2_adj NULL 또는 own_score≠current
@@ -1015,7 +1017,7 @@ export default function App(){
   const v2BPredBackfillDone=useRef(null); // null | ownScore 값 저장
   useEffect(()=>{
     if(v2BPredBackfillDone.current===ownScore)return; // 같은 score로 이미 실행됨
-    if(syncing)return; // 첫 로드 동기화 전 입력은 지난 접속 스냅샷 — 저장되는 값이라 최신으로 바뀐 뒤 계산
+    if(syncing||predictions===snapPredsRef.current)return; // 지난 접속 스냅샷(동기화 전이거나 받기 실패) — 저장되는 값이라 최신으로 바뀐 뒤 계산
     // 가드: win1stDistMap이 로드되어야 발주사별 분포 사용 가능
     if(!Object.keys(win1stDistMap?.agBa||{}).length&&!Object.keys(win1stDistMap?.ag||{}).length)return;
     if(!predictions||!predictions.length)return;
@@ -1355,7 +1357,7 @@ export default function App(){
                 }});
               XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(data),"예측내역");XLSX.writeFile(wb,"예측내역_"+new Date().toISOString().slice(0,10)+".xlsx")
             }} style={{padding:"4px 10px",fontSize:10,background:C.bg3,border:"1px solid "+C.bdr,borderRadius:5,color:C.txm,cursor:"pointer"}}>엑셀</button>
-            <button onClick={async()=>{setBusy(true);const r=await refreshAll();setBusy(false);setMsg({type:"ok",text:r?`새로고침 완료${r.matched>0?" · "+r.matched+"건 매칭":""}`:""})}} disabled={busy}
+            <button onClick={async()=>{setBusy(true);const r=await refreshAll();setBusy(false);setMsg(r?{type:"ok",text:`새로고침 완료${r.matched>0?" · "+r.matched+"건 매칭":""}`}:{type:"err",text:"새로고침 실패 — 이전 목록을 그대로 보여줍니다. 잠시 후 다시 눌러 주세요"})}} disabled={busy}
               style={{padding:"4px 10px",fontSize:10,background:C.bg3,border:"1px solid "+C.bdr,borderRadius:5,color:C.txt,cursor:busy?"default":"pointer"}}>{busy?"갱신...":"새로고침"}</button>
           </div>
         </div>
