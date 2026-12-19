@@ -27,7 +27,7 @@ const STYLES = XMLH + `<styleSheet ${NS}><numFmts count="2"><numFmt numFmtId="17
 
 // rows: [{ seq, pn, k, l, kPt = 14, lPt = 14, fill = 0, pnm(공고명), ag(발주처), od(개찰일 글자), ba(예비기초금액), kXf·lXf·cXf·dXf·fXf·gXf·xXf(서식 번호를 직접) }]
 // sheetName: 첫 시트 이름(군부대 엑셀은 "군부대기초자료"), cf: X열 조건부 서식, calcChain: K칸 계산 순서 파일, crossRef: "분석" 시트에 첫 시트를 참조하는 수식, definedName: 이름 정의 XML
-// year: 년도별 두 시트 { heads: [2026, 2025], steps: [100.472, …](A열), cells: { 시트 이름: { "B100.472": 값 또는 글자 } }, tail: sheetData 뒤에 넣을 XML }. 값 칸은 XF_YEAR
+// year: 년도별 두 시트 { heads: [2026, 2025], steps: [100.472, …](A열), cells: { 시트 이름: { "B100.472": 값 또는 글자 } }, cols: 더할 열 너비 XML, tail: sheetData 뒤에 넣을 XML }. 값 칸은 XF_YEAR
 export const YEAR_SHEETS = ["1등투찰율_년도별", "발주처사정율_년도별"];
 export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = true, header = SEED_HEADER, mergeTail = false, sheetName = "기초자료", cf = false, calcChain = false, crossRef = false, year = null, definedName = null }) {
   const sst = [];
@@ -60,7 +60,7 @@ export function makeFakeXlsx({ rows, blankTail = 3, tailNote = false, sheet2 = t
   };
   const yearXml = name => {
     const last = COLS[year.heads.length], at = year.cells?.[name] ?? {};
-    return XMLH + `<worksheet ${NS}><dimension ref="A1:${last}${year.steps.length + 1}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="14.5"/><cols><col min="1" max="1" width="9"/><col min="2" max="${year.heads.length + 1}" width="24" customWidth="1"/></cols><sheetData>` +
+    return XMLH + `<worksheet ${NS}><dimension ref="A1:${last}${year.steps.length + 1}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="14.5"/><cols><col min="1" max="1" width="9"/><col min="2" max="${year.heads.length + 1}" width="24" customWidth="1"/>${year.cols ?? ""}</cols><sheetData>` +
       `<row r="1" spans="1:3">${year.heads.map((y, i) => `<c r="${COLS[i + 1]}1" s="2"><v>${y}</v></c>`).join("")}</row>` +
       year.steps.map((u, i) => `<row r="${i + 2}"><c r="A${i + 2}" s="0"><v>${u}</v></c>` + COLS.slice(1).map(c => { const v = at[c + u]; return v == null ? "" : typeof v === "number" ? `<c r="${c}${i + 2}" s="${XF_YEAR}"><v>${v}</v></c>` : `<c r="${c}${i + 2}" s="${XF_YEAR}" t="s"><v>${si(v)}</v></c>`; }).join("") + `</row>`).join("") +
       `</sheetData>${year.tail ?? ""}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;

@@ -691,6 +691,11 @@ test("년도별: 인쇄 제목 행을 정해 둔 시트에는 새해 열을 만�
   assert.match((await appendLedgerRows(named("$A$1:$C$9"), [y27])).report.years[0].skipped, /인쇄 영역/);
 });
 
+test("년도별: 오른쪽 끝까지 열 너비를 정해 둔 시트도 열 번호가 엑셀 한계(16384)를 넘지 않는다", async () => {
+  const { bytes } = await appendLedgerRows(yearFile({ cols: '<col min="4" max="16383" width="9"/><col min="16384" max="16384" width="12"/>' }), [y27]);
+  assert.deepEqual([...entryText(bytes, sheetFile(bytes, YK)).matchAll(/<col min="(\d+)" max="(\d+)"/g)].map(m => [+m[1], +m[2]]), [[1, 1], [2, 4], [5, 16384]]);
+});
+
 test("년도별: 시트가 없는 파일은 예전처럼 이어 쓰고 없다고 알린다", async () => {
   const { report } = await appendLedgerRows(base, [L]);
   assert.deepEqual([report.added, report.years.map(y => y.skipped)], [1, ["시트가 없습니다", "시트가 없습니다"]]);

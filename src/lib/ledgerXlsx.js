@@ -409,7 +409,7 @@ async function fillYearSheet(name, xml, items, { sst, siXml, styles, lastYear, i
     for (const [q, n] of colOf) if (n >= p) colOf.set(q, n + 1);
     colOf.set(y, p);
     inserted.push(p);
-    head = head.replace(/<col\b[^>]*>/g, m => { const a = +attr(m, "min"), b = +attr(m, "max"); return b < p ? m : m.replace(/\bmin="\d+"/, `min="${a > p ? a + 1 : a}"`).replace(/\bmax="\d+"/, `max="${b + 1}"`); })
+    head = head.replace(/<col\b[^>]*>/g, m => { const a = +attr(m, "min"), b = +attr(m, "max"); return b < p ? m : a > p && a >= 16384 ? "" : m.replace(/\bmin="\d+"/, `min="${a > p ? a + 1 : a}"`).replace(/\bmax="\d+"/, `max="${Math.min(b + 1, 16384)}"`); })
       .replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"\/>/, (m, a, c, r) => `<dimension ref="${a}:${colName(colNum(c) + 1)}${r}"/>`);
   }
 
