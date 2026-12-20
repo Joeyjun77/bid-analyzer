@@ -86,10 +86,11 @@
 - 빌드 + 핵심 영역 MAE + evaluate_model_release 통합 PASS 시에만 push 허용
 - 배포 후 24시간 내 `/accuracy` 재측정 (WARN 이상 판정인 경우)
 - Generator 변경 커밋은 push 전 `superpowers:requesting-code-review`로 독립 리뷰 1회 (deploy-gate는 수치 게이트, 코드 리뷰는 로직·가독성 — 역할 분리). Neutral/Evaluator 변경은 생략 가능
+- **DB·서버 변경 추가 트리거**: `apply_migration` 실행 또는 Edge Function 배포 **직전에** `/db-check`(`.claude/commands/db-check.md`)를 메인 세션에서 실행한다. FAIL이면 적용하지 않는다. push 직전이 아니라 적용 직전이다(DB는 운영에 먼저 적용되므로). deploy-gate는 DB/서버 등급 변경에 `/db-check` 결과가 없으면 PASS를 주지 않는다
+- **배포·적용 직후 확인**: push로 배포가 끝난 뒤, 또는 DB 변경·Edge Function을 운영에 적용한 뒤 `/smoke`(`.claude/commands/smoke.md`)를 메인 세션에서 실행한다. 읽기 전용이다. FAIL이 있으면 "완료"로 보고하지 않고 원인과 되돌리기 방법을 보고한다(자동으로 되돌리지 않는다)
 - 브랜치는 사용하지 않으므로(main 직접) `using-git-worktrees`·`finishing-a-development-branch`는 이 프로젝트에서 비적용
 
 ### 5단계 — 예측 시스템 (Predict)
-- **DB·서버 변경 추가 트리거**: `apply_migration` 실행 또는 Edge Function 배포 **직전에** `/db-check`(`.claude/commands/db-check.md`)를 메인 세션에서 실행한다. FAIL이면 적용하지 않는다. push 직전이 아니라 적용 직전이다(DB는 운영에 먼저 적용되므로). deploy-gate는 DB/서버 등급 변경에 `/db-check` 결과가 없으면 PASS를 주지 않는다
 **진입 트리거**: 사용자가 신규 입찰 데이터를 추가하거나 "예측해줘" 발화
 **필수 절차**:
 - DB 함수 `predict_v6(...)` 직접 호출 (코드 변경 없음)
