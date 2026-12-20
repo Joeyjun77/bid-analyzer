@@ -42,6 +42,10 @@ git diff -U0 $BASE HEAD -- 'src/*.js' 'src/*.jsx' 'src/**/*.js' 'src/**/*.jsx' |
 git diff --name-only $BASE HEAD | grep -cE '^(src/lib/constants-tables\.js|src/lib/effectiveFloor\.js|src/lib/floorRisk\.js|src/lib/passProb\.js|src/lib/modeResolver\.js|src/lib/agencyClass\.js)$'
 # (c) 분류 근거 기록용 — 바뀐 함수 문맥(hunk 머리). (a)=(b)=0인데 src/lib/utils.js·src/App.jsx가 바뀌었으면 반드시 리포트에 붙인다
 git diff -U0 $BASE HEAD -- 'src/lib/utils.js' 'src/App.jsx' | grep -E '^@@' | sed -E 's/^@@[^@]*@@ ?//' | sort -u | head -20
+# (d1) DB/서버 등급 — 마이그레이션·서버 함수 경로가 바뀌었는가
+git diff --name-only $BASE HEAD | grep -cE '^(docs/v2/migrations/|docs/migrations/|docs/agency-predictor/migrations/|db/|supabase/|api/)'
+# (d2) DB/서버 등급 — src에서 rpc/ 호출 줄이 바뀌었는가
+git diff -U0 $BASE HEAD -- 'src/*.js' 'src/*.jsx' 'src/**/*.js' 'src/**/*.jsx' | grep -E '^(\+|-)' | grep -vE '^(\+\+\+|---)' | grep -cE 'rpc/'
 ```
 - (a1)·(a2)·(b) 중 하나라도 1 이상 → **Generator**
   - 검증(2026-10-24): BidCard 스타일 커밋 0fb5e0e·문구 커밋 188c2f7은 옛 정의 2·1 → 새 정의 0. 양성 대조 — calcBenchmarkAdj 본문에 키워드 없는 줄 추가 시 (a2)=1, 과거 getFinalRecommendation 변경 커밋은 (a1)=22로 그대로 잡힘.
@@ -50,8 +54,13 @@ git diff -U0 $BASE HEAD -- 'src/lib/utils.js' 'src/App.jsx' | grep -E '^@@' | se
 - KW는 이름 목록이라 빠진 것은 놓친다. `src/lib/utils.js`의 예측 계산 함수(추가·개명 포함)가 바뀌면 KW도 함께 갱신한다.
   2026-10-12 초판은 `calcStats`·`routePrediction`·`resolveRateTable`·`lookupWin1stDist`·`_invertBidCToAdj`·`_erf`·`resolveMode`만 바꾼 커밋을 Neutral로 분류했다(deploy-gate 실측으로 발견, 같은 날 보완).
 
+- (d1)·(d2) 중 하나라도 1 이상 → **DB/서버** 등급 (2026-12-21 추가). Generator와 **동시에** 해당할 수 있고, 게이트 3~5를 대체하지 않는다.
+  - 이 등급이면 호출자(메인 세션)가 `/db-check` 결과를 전달했는지 본다. 이 서브에이전트는 DB에 접근하지 못하므로 직접 돌리지 않는다.
+  - `/db-check` 결과가 없거나 그 판정이 FAIL이면 **PASS를 주지 않는다**(FAIL, 조치: "메인 세션에서 `/db-check` 실행 후 결과 전달"). `/db-check`가 WARN이면 최종 판정도 WARN 이상이다.
+  - 검증(2026-12-21): c4a5bb5·81e5378(`docs/v2/migrations/`), 1309120(`db/migrations/`)은 (d1)≥1. 문구 커밋 188c2f7은 (d1)=(d2)=0.
+
 → Generator 변경 감지 시 게이트 3~5 모두 실행
-→ Evaluator/Neutral만 변경 시 게이트 3~5 건너뛰고 PASS
+→ Evaluator/Neutral만 변경 시 게이트 3~5 건너뛰고 PASS (DB/서버 등급이면 위 `/db-check` 조건을 먼저 만족해야 한다)
 
 > **채점 대상 (P1, 2026-09-24)**: 게이트 3~5의 1차 기준은 **메인 추천 `bid1st_v2`** (사용자가 화면에서 보는 값, model_version `v6.2_shown`)이다.
 > 원시 엔진 `opt_adj`(`v6.2`)는 보조 모니터링 — 회귀 판정은 WARN까지만. shown 수치와 opt 수치는 서로 비교하지 않는다
@@ -191,6 +200,7 @@ git log --oneline -5
 - (a1) 키워드 줄: N / (a2) 키워드 함수 이름: N / (b) 산식 경로: N / (c) 바뀐 함수 문맥: {목록 또는 없음}
 - predict-architect 분류: {전달받은 값 또는 미전달}
 - Generator 변경: {Y / N}
+- DB/서버 등급: {Y / N} — (d1) 경로: N / (d2) rpc 호출 줄: N / `/db-check` 결과: {PASS | WARN | FAIL | 전달받지 못함}
 
 ### 3. 전체 MAE (최근 30일)
 - 메인 추천(shown, 1차): n: NNN / MAE: 0.XXXX / bias: ±0.XXXX / baseline 대비 Δ {±0.XXXX} ({✅/⚠/🚨})

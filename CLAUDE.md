@@ -89,6 +89,7 @@
 - 브랜치는 사용하지 않으므로(main 직접) `using-git-worktrees`·`finishing-a-development-branch`는 이 프로젝트에서 비적용
 
 ### 5단계 — 예측 시스템 (Predict)
+- **DB·서버 변경 추가 트리거**: `apply_migration` 실행 또는 Edge Function 배포 **직전에** `/db-check`(`.claude/commands/db-check.md`)를 메인 세션에서 실행한다. FAIL이면 적용하지 않는다. push 직전이 아니라 적용 직전이다(DB는 운영에 먼저 적용되므로). deploy-gate는 DB/서버 등급 변경에 `/db-check` 결과가 없으면 PASS를 주지 않는다
 **진입 트리거**: 사용자가 신규 입찰 데이터를 추가하거나 "예측해줘" 발화
 **필수 절차**:
 - DB 함수 `predict_v6(...)` 직접 호출 (코드 변경 없음)
