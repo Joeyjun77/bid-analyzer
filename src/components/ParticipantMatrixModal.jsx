@@ -34,7 +34,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
   const [nearPnno, setNearPnno] = useState(highlightPnno || "");
   const fetchBucket = view === "near" ? 0.01 : bucket;   // 주변 목록은 저장된 가장 세밀한 단위(0.01). 업체별 4자리 원본(bid_participants)은 용량 정리로 비어 있음
   const [group, setGroup] = useState("bid");   // 묶음: "bid"=건별(최근 30건) / "year"=년도별 합계 / "all"=전체 합계 — 묶음 보기는 이 발주처 자료를 모두 받는다
-  const grouped = group !== "bid" && view !== "near";
+  const grouped = group !== "bid" && view === "matrix";   // 묶음은 숫자 보기에서만(점표·1순위 주변은 건별)
   const fetchN = grouped ? 1000 : 30;
   const [axisFit, setAxisFit] = useState(true);  // true=밀집 구간만(양 끝 희소 이상치 절단) / false=전체 범위
   const [dist, setDist] = useState(null);
@@ -197,7 +197,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 700, color: C.gold, fontSize: 14 }}>
             참여업체 사정율 분포 — <span style={{ color: C.txt }}>{ag}</span>
-            {matrix && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>{grouped ? `${bidCols.length}건 ${group === "year" ? "년도별" : "전체"} 합계` : `최근 ${colCount}건`}{view === "near" ? "" : ` · 버킷 ${bucket}`}</span>}
+            {matrix && !loading && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>{grouped ? `${bidCols.length}건 ${group === "year" ? "년도별" : "전체"} 합계` : `최근 ${colCount}건`}{view === "near" ? "" : ` · 버킷 ${bucket}`}</span>}
           </span>
           <button onClick={onClose} style={headerBtn}>닫기 ✕</button>
         </div>
@@ -227,7 +227,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
             </span>
           </span>
           {view !== "near" && <>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
+          {view === "matrix" && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             묶음
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
               {[{ v: "bid", label: "건별", tip: "최근 30건을 한 건씩" }, { v: "year", label: "년도별", tip: "이 발주처 자료 전부를 개찰 연도마다 더해서" }, { v: "all", label: "전체", tip: "이 발주처 자료 전부를 한 열로 더해서" }].map(o => (
@@ -237,7 +237,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                 </button>
               ))}
             </span>
-          </span>
+          </span>}
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             축
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
