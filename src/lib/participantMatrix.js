@@ -53,18 +53,20 @@ export function buildMatrix(dist){
   const winBucketKey = new Map();// pn_no -> ★ 버킷 키(is_win 셀)
   const bucketSet = new Map();   // bkey -> numeric (데이터 있는 버킷 union)
   const bucketTotal = new Map(); // bkey -> 전 컬럼 합(세밀 버킷 과다 시 밀집 상위 선별용)
+  const winKeys = new Set();     // 1순위가 나온 버킷(건별 ★칸, 묶음 보기의 wins>0 칸) — 축 자동맞춤·행 제한에서 보존
 
   for (const c of cells){
     if (!c || c.pn_no == null || c.bucket == null) continue;
     const b = Number(c.bucket);
     const k = bkey(b);
     const cnt = Number(c.cnt) || 0;
-    cellOf.set(c.pn_no + "|" + k, { cnt, is_win: !!c.is_win });
+    cellOf.set(c.pn_no + "|" + k, { cnt, is_win: !!c.is_win, wins: Number(c.wins) || 0 });
     bucketSet.set(k, b);
     bucketTotal.set(k, (bucketTotal.get(k) || 0) + cnt);
     colMax.set(c.pn_no, Math.max(colMax.get(c.pn_no) || 0, cnt));
     colTotal.set(c.pn_no, (colTotal.get(c.pn_no) || 0) + cnt);
     if (c.is_win) winBucketKey.set(c.pn_no, k);
+    if (c.is_win || Number(c.wins) > 0) winKeys.add(k);
   }
 
   // 버킷 세로축 — 내림차순(높은 사정율 위), 데이터 있는 것만.
@@ -81,8 +83,43 @@ export function buildMatrix(dist){
     colTotal: (pnNo) => colTotal.get(pnNo) || 0,
     bucketTotalOf: (bucket) => bucketTotal.get(bkey(bucket)) || 0,
     winBucketKey: (pnNo) => winBucketKey.get(pnNo) || null,
+    winKeys: [...winKeys],
     isWinCell: (pnNo, bucket) => winBucketKey.get(pnNo) === bkey(bucket),
   };
+}
+
+// 히트맵 배경 진하기(0~0.85) — 그 열의 최대값 대비. 빈 칸은 0.
+export function heatAlpha(cnt, colMax){
+  if (!cnt || !colMax) return 0;
+  return Math.round((0.08 + 0.77 * Math.min(1, cnt / colMax)) * 100) / 100;
+}
+
+// 묶음 보기 — 건별 dist를 년도별(by="year") 또는 전체(by="all") 한 열로 더한다. buildMatrix에 그대로 넣는 같은 모양.
+// 셀 cnt=그 구간 참여 수 합, wins=그 구간이 1순위 구간이었던 건수. 열 bids=건수, n=참여 수 합. 개찰일 없는 건은 '미상'.
+export function groupDist(dist, by){
+  if (!dist || (by !== "year" && by !== "all")) return dist;
+  const keyOf = new Map();
+  const cols = new Map();
+  for (const c of dist.columns || []){
+    const y = c.od ? String(c.od).slice(0, 4) : "";
+    const k = by === "all" ? "전체" : /^\d{4}$/.test(y) ? y : "미상";
+    keyOf.set(c.pn_no, k);
+    const g = cols.get(k) || { pn_no: k, od: null, pn: k, bids: 0, n: 0, win_rate: null };
+    g.bids++; g.n += Number(c.n) || 0;
+    cols.set(k, g);
+  }
+  const cells = new Map();
+  for (const c of dist.cells || []){
+    const k = keyOf.get(c.pn_no);
+    if (k == null || c.bucket == null) continue;
+    const ck = k + "|" + bkey(c.bucket);
+    const g = cells.get(ck) || { pn_no: k, bucket: Number(c.bucket), cnt: 0, wins: 0, is_win: false };
+    g.cnt += Number(c.cnt) || 0;
+    if (c.is_win) g.wins++;
+    cells.set(ck, g);
+  }
+  const order = (k) => (k === "미상" ? -1 : Number(k) || 0);
+  return { ag: dist.ag, bucket: dist.bucket, columns: [...cols.values()].sort((a, b) => order(b.pn_no) - order(a.pn_no)), cells: [...cells.values()] };
 }
 
 // 경쟁사 trace([{pn_no,adj_rate,...}]) → pn_no -> { adj_rate, bucketKey } 맵 (셀 하이라이트·추이용).

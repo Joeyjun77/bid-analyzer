@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useMemo, useTransition } from "react";
 import { C } from "../lib/constants.js";
-import { INTENSITY_STYLE } from "../lib/g2bFrequency.js";
-import { buildMatrix, buildCompanyOverlay, matrixLevel, nearWin } from "../lib/participantMatrix.js";
+import { buildMatrix, buildCompanyOverlay, matrixLevel, nearWin, groupDist, heatAlpha } from "../lib/participantMatrix.js";
 import { sbFetchParticipantDistribution, sbFetchParticipantCompanyTrace } from "../lib/supabase.js";
 
 // 참여업체 사정율 분포 — 공유축 매트릭스 모달. 발주처(canonical_ag) 최근 N건 × 사정율 버킷.
-// 셀 = 그 버킷에 베팅한 참여사 수(컬럼별 최대 대비 강조). ★ = 1순위 버킷. 자리수 토글 0.1/0.05/0.01.
+// 셀 = 그 버킷에 베팅한 참여사 수(컬럼별 최대 대비 배경 진하기). 묶음 = 건별 / 년도별 / 전체 합계. ★ = 1순위 버킷. 자리수 토글 0.1/0.05/0.01.
 // 경쟁사 검색(등록번호/업체명) → 그 업체가 각 건에서 베팅한 사정율 셀 하이라이트 + 추이.
 
 const RATE_CAVEAT = "업체별사정율(=가정사정율) 100기준 절대값. 추첨 결과 관측 분포 — 의도적 선택 아님.";
@@ -34,6 +33,9 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
   const [view, setView] = useState("near");  // "near"=1순위 주변 구간 목록(기본) / "matrix"=숫자 / "dot"=점표분포
   const [nearPnno, setNearPnno] = useState(highlightPnno || "");
   const fetchBucket = view === "near" ? 0.01 : bucket;   // 주변 목록은 저장된 가장 세밀한 단위(0.01). 업체별 4자리 원본(bid_participants)은 용량 정리로 비어 있음
+  const [group, setGroup] = useState("bid");   // 묶음: "bid"=건별(최근 30건) / "year"=년도별 합계 / "all"=전체 합계 — 묶음 보기는 이 발주처 자료를 모두 받는다
+  const grouped = group !== "bid" && view !== "near";
+  const fetchN = grouped ? 1000 : 30;
   const [axisFit, setAxisFit] = useState(true);  // true=밀집 구간만(양 끝 희소 이상치 절단) / false=전체 범위
   const [dist, setDist] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -65,14 +67,14 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
   useEffect(() => {
     let alive = true;
     setLoading(true); setError(false);
-    sbFetchParticipantDistribution(ag, 30, fetchBucket).then(d => {
+    sbFetchParticipantDistribution(ag, fetchN, fetchBucket).then(d => {
       if (!alive) return;
       if (!d) { setError(true); setDist(null); }
       else setDist(d);
       setLoading(false);
     });
     return () => { alive = false; };
-  }, [ag, fetchBucket]);
+  }, [ag, fetchBucket, fetchN]);
 
   // 경쟁사 trace 페치 — 검색어 제출 시
   useEffect(() => {
@@ -87,8 +89,10 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
     return () => { alive = false; };
   }, [ag, search]);
 
-  const matrix = useMemo(() => dist ? buildMatrix(dist) : null, [dist]);
-  const overlay = useMemo(() => buildCompanyOverlay(trace, bucket), [trace, bucket]);
+  const matrix = useMemo(() => dist ? buildMatrix(grouped ? groupDist(dist, group) : dist) : null, [dist, grouped, group]);
+  // 경쟁사 하이라이트는 건별 열에만 의미가 있다 — 묶음 보기에서는 끈다
+  const overlay = useMemo(() => grouped ? new Map() : buildCompanyOverlay(trace, bucket), [trace, bucket, grouped]);
+  const bidCols = dist && Array.isArray(dist.columns) ? dist.columns : [];
 
   // 표시 버킷 산출. ① 축 자동맞춤: 양 끝의 희소한 꼬리(각 tailFrac 미만 질량)를 잘라 밀집 구간만 노출
   //   — 단발 이상치(예 1명짜리 110%)가 축을 길게 늘려 본 덩어리가 안 보이는 문제 해소. ★1순위 버킷은 항상 보존.
@@ -117,9 +121,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
         while (lo > hi && totals[lo] < thr && accL + totals[lo] <= massCap) { accL += totals[lo]; lo--; }
         // ★1순위 버킷이 잘려나가지 않도록 범위 확장
         let hiVal = buckets[hi], loVal = buckets[lo];
-        for (const c of matrix.columns) {
-          const k = matrix.winBucketKey(c.pn_no);
-          if (k == null) continue;
+        for (const k of matrix.winKeys) {
           const w = Number(k);
           if (!isFinite(w)) continue;
           if (w > hiVal) hiVal = w;
@@ -131,8 +133,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
     if (buckets.length > MAX_ROWS) {
       // ★1순위 버킷은 밀도와 무관하게 무조건 보존(각 입찰 1등 행이 잘려 사라지던 문제 해소).
       // 나머지는 밀집 상위로 채워 MAX_ROWS 맞춤.
-      const winKeys = new Set();
-      for (const c of matrix.columns) { const k = matrix.winBucketKey(c.pn_no); if (k != null) winKeys.add(k); }
+      const winKeys = new Set(matrix.winKeys);
       const wins = buckets.filter(b => winKeys.has(matrix.bkey(b)));
       const rest = buckets.filter(b => !winKeys.has(matrix.bkey(b)))
         .sort((a, b) => matrix.bucketTotalOf(b) - matrix.bucketTotalOf(a))
@@ -162,12 +163,11 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
 
   const headerBtn = { padding: "4px 10px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5, cursor: "pointer" };
 
-  // 셀 스타일 (강조 단계 → INTENSITY_STYLE의 크기·굵기 유지, 글씨색은 점표와 동일한 밀집도 색으로 덮어씀),
+  // 셀 스타일 — 히트맵: 그 열의 최대값 대비 배경을 진하게(빨강 한 가지 색). 글씨는 한 가지 밝은 색.
   // 1순위(★)·검색업체 하이라이트 합성
-  const cellStyle = (lvl, isWin, isCompany) => {
-    const st = INTENSITY_STYLE[lvl];
-    const s = { ...st, color: isWin ? "#8a6d00" : dotColorOf(lvl), padding: "2px 4px", textAlign: "center", whiteSpace: "nowrap", borderLeft: "1px solid " + C.bdr };
-    if (isWin) s.background = "#ffffff";
+  const cellStyle = (cnt, colMax, isWin, isCompany) => {
+    const a = heatAlpha(cnt, colMax);
+    const s = { fontSize: 13, fontWeight: a >= 0.5 ? 700 : 500, color: isWin ? "#8a6d00" : a >= 0.35 ? "#f6f7fb" : C.txm, background: isWin ? "#ffffff" : a ? `rgba(255,99,71,${a})` : undefined, padding: "2px 4px", textAlign: "center", whiteSpace: "nowrap", borderLeft: "1px solid " + C.bdr };
     if (isCompany){ s.outline = "2px solid #5dca96"; s.outlineOffset = "-2px"; }
     return s;
   };
@@ -197,7 +197,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 700, color: C.gold, fontSize: 14 }}>
             참여업체 사정율 분포 — <span style={{ color: C.txt }}>{ag}</span>
-            {matrix && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>최근 {colCount}건{view === "near" ? "" : ` · 버킷 ${bucket}`}</span>}
+            {matrix && <span style={{ color: C.txm, fontWeight: 400, fontSize: 12, marginLeft: 8 }}>{grouped ? `${bidCols.length}건 ${group === "year" ? "년도별" : "전체"} 합계` : `최근 ${colCount}건`}{view === "near" ? "" : ` · 버킷 ${bucket}`}</span>}
           </span>
           <button onClick={onClose} style={headerBtn}>닫기 ✕</button>
         </div>
@@ -228,6 +228,17 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           </span>
           {view !== "near" && <>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
+            묶음
+            <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
+              {[{ v: "bid", label: "건별", tip: "최근 30건을 한 건씩" }, { v: "year", label: "년도별", tip: "이 발주처 자료 전부를 개찰 연도마다 더해서" }, { v: "all", label: "전체", tip: "이 발주처 자료 전부를 한 열로 더해서" }].map(o => (
+                <button key={o.v} onClick={() => startTransition(() => setGroup(o.v))} title={o.tip}
+                  style={{ padding: "3px 10px", fontSize: 11, border: "none", cursor: "pointer", background: group === o.v ? C.gold : C.bg3, color: group === o.v ? C.bg : C.txm, fontWeight: group === o.v ? 700 : 400 }}>
+                  {o.label}
+                </button>
+              ))}
+            </span>
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: C.txm }}>
             축
             <span style={{ display: "inline-flex", border: "1px solid " + C.bdr, borderRadius: 6, overflow: "hidden" }}>
               {[{ v: true, label: "자동맞춤" }, { v: false, label: "전체" }].map(o => (
@@ -246,13 +257,13 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                 const pn = e.target.value;
                 setFocusPnno(pn);
                 if (pn && matrix) {
-                  const col = matrix.columns.find(c => c.pn_no === pn);
+                  const col = bidCols.find(c => c.pn_no === pn);
                   if (col && col.win_rate != null) setCenter(Number(col.win_rate).toFixed(matrix.decimals));
                 }
               }}
               style={{ padding: "3px 6px", fontSize: 11, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5, maxWidth: 150 }}>
               <option value="">선택…</option>
-              {matrix && matrix.columns.map(c => (
+              {matrix && bidCols.map(c => (
                 <option key={c.pn_no} value={c.pn_no}>
                   {(c.od ? String(c.od).slice(5) : "—")} ★{c.win_rate != null ? Number(c.win_rate).toFixed(2) : "—"}
                 </option>
@@ -268,13 +279,13 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
             {centerVal != null && <button type="button" onClick={() => { setCenter(""); setFocusPnno(""); }} style={{ ...headerBtn, padding: "3px 8px", color: C.txd }}>해제</button>}
           </span>
           {isPending && <span style={{ color: C.txd, fontSize: 11 }}>그리는 중…</span>}
-          <form onSubmit={e => { e.preventDefault(); setSearch(query.trim()); }} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          {!grouped && <form onSubmit={e => { e.preventDefault(); setSearch(query.trim()); }} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             <input value={query} onChange={e => setQuery(e.target.value)} placeholder="경쟁사 검색 (등록번호/업체명)"
               style={{ padding: "4px 8px", fontSize: 12, background: C.bg3, color: C.txt, border: "1px solid " + C.bdr, borderRadius: 5, minWidth: 220 }} />
             <button type="submit" style={headerBtn}>검색</button>
             {search && <button type="button" onClick={() => { setQuery(""); setSearch(""); }} style={{ ...headerBtn, color: C.txd }}>해제</button>}
-          </form>
-          {search && <span style={{ color: searching ? C.txd : "#5dca96", fontSize: 11 }}>
+          </form>}
+          {search && !grouped && <span style={{ color: searching ? C.txd : "#5dca96", fontSize: 11 }}>
             {searching ? "검색 중…" : `"${search}" ${overlay.size}건 매칭`}
           </span>}
           </>}
@@ -340,16 +351,23 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
             );
           })()}
           {!loading && !error && matrix && colCount > 0 && view !== "near" && (
-            <table style={{ borderCollapse: "collapse", fontSize: 11, tableLayout: "fixed", width: "100%" }}>
+            <table style={{ borderCollapse: "collapse", fontSize: 11, tableLayout: "fixed", width: grouped ? 52 + 72 * colCount : "100%" }}>
               <colgroup>
                 <col style={{ width: 52 }} />
-                {matrix.columns.map(c => <col key={c.pn_no} style={{ width: view === "dot" ? 22 : 40 }} />)}
+                {matrix.columns.map(c => <col key={c.pn_no} style={{ width: grouped ? 72 : view === "dot" ? 22 : 40 }} />)}
               </colgroup>
               <thead>
                 <tr>
                   <th style={{ position: "sticky", left: 0, top: 0, zIndex: 3, background: C.bg3, color: C.txd, padding: "4px 6px", textAlign: "right", borderBottom: "1px solid " + C.bdr, fontWeight: 600 }}>사정율 \ 건</th>
                   {matrix.columns.map(c => {
                     const isHi = c.pn_no === highlightPnno;
+                    if (grouped) return (
+                      <th key={c.pn_no} title={`${c.pn_no} · ${c.bids}건 · 참여 ${c.n}곳`}
+                        style={{ position: "sticky", top: 0, zIndex: 2, background: C.bg3, padding: "3px 2px", textAlign: "center", borderBottom: "1px solid " + C.bdr, borderLeft: "1px solid " + C.bdr, verticalAlign: "bottom" }}>
+                        <div style={{ color: group === "year" ? odColor(c.pn_no) : C.gold, fontWeight: 700, fontSize: 12 }}>{c.pn_no}</div>
+                        <div style={{ color: C.txm, fontSize: 9 }}>{c.bids}건</div>
+                      </th>
+                    );
                     return (
                       <th key={c.pn_no} title={`${c.pn || ""}\n개찰일 ${c.od || "—"} · 참여 ${c.n}건 · 1순위 ${c.win_rate != null ? Number(c.win_rate).toFixed(4) : "—"}`}
                         style={{ position: "sticky", top: 0, zIndex: 2, background: isHi ? "#433b30" : C.bg3, padding: "3px 2px", textAlign: "center", borderBottom: "1px solid " + C.bdr, borderLeft: "1px solid " + C.bdr, verticalAlign: "bottom" }}>
@@ -361,7 +379,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                   })}
                 </tr>
                 {/* 검색업체 추이 행 */}
-                {search && (
+                {search && !grouped && (
                   <tr>
                     <th style={{ position: "sticky", left: 0, zIndex: 2, background: C.bg2, color: "#5dca96", padding: "2px 6px", textAlign: "right", fontWeight: 700, fontSize: 9, borderBottom: "1px solid " + C.bdr }}>검색사 사정율</th>
                     {matrix.columns.map(c => {
@@ -387,7 +405,10 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                         const cnt = cell ? cell.cnt : 0;
                         const lvl = matrixLevel(cnt, matrix.colMax(c.pn_no));
                         const isWin = matrix.isWinCell(c.pn_no, b);
-                        const title = `${c.od || ""} · 사정율 ${fmtBucket(b)} · ${cnt}개사${isWin ? " · ★1순위" : ""}${isCompany ? " · 검색사" : ""}`;
+                        const wins = cell ? cell.wins : 0;
+                        const title = grouped
+                          ? `${c.pn_no} · 사정율 ${fmtBucket(b)} · 참여 ${cnt}곳${wins ? ` · 1순위 ${wins}건` : ""}`
+                          : `${c.od || ""} · 사정율 ${fmtBucket(b)} · ${cnt}개사${isWin ? " · ★1순위" : ""}${isCompany ? " · 검색사" : ""}`;
                         if (view === "dot") {
                           return (
                             <td key={c.pn_no} title={title}
@@ -398,7 +419,8 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
                         }
                         return (
                           <td key={c.pn_no} title={title}
-                            style={{ ...cellStyle(lvl, isWin, isCompany), borderTop: "1px solid " + C.bdr }}>
+                            style={{ ...cellStyle(cnt, matrix.colMax(c.pn_no), isWin, isCompany), borderTop: "1px solid " + C.bdr }}>
+                            {wins > 0 && <span style={{ color: "#ffd02e", fontSize: 10, marginRight: 2 }}>★{wins}</span>}
                             {isWin ? "★" : ""}{cnt || (isCompany ? "·" : "")}
                           </td>
                         );
@@ -438,6 +460,15 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           )}
         </div>
 
+        {view === "matrix" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 10, color: C.txd, flexWrap: "wrap" }}>
+            <span style={{ color: C.txm }}>참여 수(열마다 가장 많은 칸 기준)</span>
+            적음
+            {[0.1, 0.3, 0.5, 0.7, 1].map(r => <span key={r} style={{ display: "inline-block", width: 16, height: 10, background: `rgba(255,99,71,${heatAlpha(r * 10, 10)})`, border: "1px solid " + C.bdr }} />)}
+            많음
+            {grouped && <span style={{ marginLeft: 8 }}><span style={{ color: "#ffd02e" }}>★n</span> = 그 구간이 1순위 구간이었던 건수(지난 결과일 뿐, 1등이 잘 나오는 구간이라는 뜻은 아님)</span>}
+          </div>
+        )}
         {view === "dot" && (
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8, fontSize: 10, color: C.txd, flexWrap: "wrap" }}>
             <span style={{ color: C.txm }}>밀집도</span>
@@ -454,7 +485,7 @@ export default function ParticipantMatrixModal({ ag, highlightPnno, onClose }){
           </div>
         )}
         <div style={{ fontSize: 10, color: C.txd, marginTop: 8, lineHeight: 1.5 }}>
-          {RATE_CAVEAT} {view !== "near" && <span style={{ color: C.txm }}>세로=사정율 버킷(높을수록 위), 셀=그 버킷 참여사 수(몰릴수록 점이 크고 빨강 → 노랑 → 파랑 → 회색), ★=1순위 버킷. 80~120 범위만 표시.</span>}
+          {RATE_CAVEAT} {view !== "near" && <span style={{ color: C.txm }}>세로=사정율 버킷(높을수록 위), 셀=그 버킷 참여사 수({view === "dot" ? "몰릴수록 점이 크고 빨강 → 노랑 → 파랑 → 회색" : "몰릴수록 배경이 진함"}), ★=1순위 버킷. 80~120 범위만 표시.</span>}
         </div>
       </div>
     </div>

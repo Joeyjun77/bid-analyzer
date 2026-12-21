@@ -1,4 +1,6 @@
-import { bucketDecimals, cellBucket, matrixLevel, MATRIX_RATIO_THRESHOLDS, buildMatrix, buildCompanyOverlay, nearWin } from "../src/lib/participantMatrix.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { bucketDecimals, cellBucket, matrixLevel, MATRIX_RATIO_THRESHOLDS, buildMatrix, buildCompanyOverlay, nearWin, groupDist, heatAlpha } from "../src/lib/participantMatrix.js";
 
 let bad = 0;
 const eq = (got, exp, msg) => { if (got !== exp) { console.error(`XX ${msg}: got ${JSON.stringify(got)} expect ${JSON.stringify(exp)}`); bad++; } };
@@ -108,3 +110,57 @@ eq(MATRIX_RATIO_THRESHOLDS.length, 7, 'thresholds 7 경계 (8단계)');
 
 if (bad) { console.error(`\n${bad} test(s) FAILED`); process.exit(1); }
 else console.log("participantMatrix: all tests passed");
+
+// ── 묶음 보기(년도별·전체) — 건별 셀을 같은 사정율 구간끼리 더한다. 1순위 구간은 건수로 센다.
+const gDist = {
+  ag: "가", bucket: 0.1,
+  columns: [
+    { pn_no: "A", od: "2026-12-18", pn: "a", n: 10, win_rate: 100.12 },
+    { pn_no: "B", od: "2026-03-02", pn: "b", n: 6, win_rate: 99.95 },
+    { pn_no: "C", od: "2025-11-04", pn: "c", n: 4, win_rate: 100.13 },
+  ],
+  cells: [
+    { pn_no: "A", bucket: 100.1, cnt: 7, is_win: true }, { pn_no: "A", bucket: 99.9, cnt: 3, is_win: false },
+    { pn_no: "B", bucket: 100.1, cnt: 2, is_win: false }, { pn_no: "B", bucket: 99.9, cnt: 4, is_win: true },
+    { pn_no: "C", bucket: 100.1, cnt: 4, is_win: true },
+  ],
+};
+
+test("groupDist 년도별: 해마다 한 열, 최근 해가 왼쪽, 같은 구간 참여 수를 더하고 1순위 구간을 건수로 센다", () => {
+  const g = groupDist(gDist, "year");
+  assert.deepEqual(g.columns.map(c => [c.pn_no, c.bids, c.n]), [["2026", 2, 16], ["2025", 1, 4]]);
+  const m = buildMatrix(g);
+  assert.deepEqual([m.cell("2026", 100.1), m.cell("2026", 99.9), m.cell("2025", 100.1)].map(x => [x.cnt, x.wins]), [[9, 1], [7, 1], [4, 1]]);
+  assert.equal(m.cell("2025", 99.9), null);
+  assert.equal(m.isWinCell("2026", 100.1), false); // 묶음 열에는 건별 ★ 칸이 없다
+  assert.equal(m.colTotal("2026"), 16);
+});
+
+test("groupDist 전체: 한 열에 모두 더한다", () => {
+  const m = buildMatrix(groupDist(gDist, "all"));
+  assert.deepEqual(m.columns.map(c => [c.pn_no, c.bids]), [["전체", 3]]);
+  assert.deepEqual([m.cell("전체", 100.1).cnt, m.cell("전체", 100.1).wins, m.cell("전체", 99.9).wins], [13, 2, 1]);
+});
+
+test("groupDist: 개찰일이 없는 건은 '미상' 열로 맨 오른쪽에 둔다", () => {
+  const d = { ...gDist, columns: [...gDist.columns, { pn_no: "D", od: null, n: 1 }], cells: [...gDist.cells, { pn_no: "D", bucket: 100.1, cnt: 1, is_win: false }] };
+  assert.deepEqual(groupDist(d, "year").columns.map(c => c.pn_no), ["2026", "2025", "미상"]);
+});
+
+test("groupDist: 'bid'나 빈 자료는 그대로 돌려준다", () => {
+  assert.equal(groupDist(gDist, "bid"), gDist);
+  assert.equal(groupDist(null, "year"), null);
+});
+
+test("heatAlpha: 빈 칸은 0, 열 최대값이면 가장 진하고, 많을수록 진하다", () => {
+  assert.equal(heatAlpha(0, 10), 0);
+  assert.equal(heatAlpha(3, 0), 0);
+  assert.equal(heatAlpha(10, 10), 0.85);
+  assert.ok(heatAlpha(1, 10) > 0 && heatAlpha(1, 10) < heatAlpha(5, 10));
+});
+
+test("winKeys: 건별 ★칸과 묶음 보기에서 1순위가 나온 칸을 모두 담는다(축 자동맞춤이 이 칸은 남긴다)", () => {
+  assert.deepEqual(buildMatrix(gDist).winKeys.sort(), ["100.1000", "99.9000"]);
+  assert.deepEqual(buildMatrix(groupDist(gDist, "year")).winKeys.sort(), ["100.1000", "99.9000"]);
+  assert.deepEqual(buildMatrix(groupDist({ ...gDist, cells: gDist.cells.map(c => ({ ...c, is_win: false })) }, "all")).winKeys, []);
+});
