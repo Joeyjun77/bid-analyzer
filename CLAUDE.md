@@ -10,15 +10,9 @@
 - SheetJS (xlsx, codepage:949) — XLS 파싱
 
 ## 주요 경로
-- 로컬: D:\2026_project\bid-analyzer
 - Supabase 프로젝트 ID: sadunejfkstxbxogzutl
 - Live: https://bid-analyzer-pi.vercel.app
 - GitHub: Joeyjun77/bid-analyzer
-
-## 현재 Phase: 4-B MVP Auth
-- 이메일/비밀번호 로그인 (Supabase Auth)
-- 파일: src/auth.js (REST 래퍼), src/components/AuthGate.jsx (관문)
-- 배포 상태: 1차 완료, UI 정리 진행 중
 
 ## 도메인 지식 핵심
 - 사정률: (예정가격/기초금액 - 1) × 100, 100% 기준 표기 선호
@@ -30,7 +24,6 @@
 - npx vite build 로 빌드 검증 후 git commit
 - git pull --rebase 먼저, 그 후 push
 - Windows PowerShell 환경 (CRLF 경고는 무시)
-- main에 push하면 Vercel 자동 배포 (2~3분)
 
 ## DB 주요 객체
 - bid_records (53,199+ 건), bid_predictions (855+ 건)
@@ -44,10 +37,7 @@
 ## Generator / Evaluator 분리 규칙 (Phase 23-3)
 예측 코드(`getFinalRecommendation`, `opt_adj` 계산, `pred_bias_map` 관련, 낙찰하한율 함수) 변경 시:
 1. 변경 직전에 baseline MAE를 `evaluate_model_release` 또는 bid_predictions 직접 쿼리로 측정
-2. 변경 후 `/evaluate` 슬래시 커맨드로 회귀 검증 (PASS/WARN/FAIL 3값 판정)
-3. FAIL 판정 시 git push 금지 → 롤백 또는 수정 후 재검증
-4. WARN 이상 판정 받은 변경은 배포 후 24시간 내 `/accuracy` 재측정 필수
-5. 핵심 영역(한전·고양시·군부대) MAE +0.02 이상 악화는 즉시 FAIL
+2. 핵심 영역(한전·고양시·군부대) MAE +0.02 이상 악화는 즉시 FAIL
 슬래시 커맨드: `.claude/commands/accuracy.md`, `.claude/commands/evaluate.md`
 
 ## 5단계 하네스 진입 트리거 (세션 무관 강제)
@@ -97,18 +87,8 @@
 - 결과는 정보 제공 도구로만 사용 (UI에 "확정/제출" 류 액션 금지)
 - 예측 품질이 의심되면 즉시 `/accuracy` 실행
 
-### superpowers 스킬 ↔ 단계 매핑 요약 (플러그인 superpowers@claude-plugins-official, Skill 툴로 호출)
-| 단계 | 스킬 | 역할 | 필수/선택 |
-|---|---|---|---|
-| 1 설계 | brainstorming → writing-plans | 의도·범위 확정 → 스펙 고정 (predict-architect **앞**) | 신규 기능 필수, 파라미터 조정 선택 |
-| 2 구축 | systematic-debugging / test-driven-development | 인시던트는 원인 먼저 / 순수 로직은 테스트 먼저 | 버그 수정 시 필수 / TDD 선택 |
-| 3 검증 | verification-before-completion | 실제 출력 확인한 것만 완료 보고 | 항상 |
-| 4 운영 | requesting-code-review | Generator 커밋 push 전 독립 리뷰 (deploy-gate와 역할 분리) | Generator 필수 |
-| 공통 | executing-plans / subagent-driven-development | spec.md 기반 다단계 실행·병렬 위임 | 선택 |
-- 스킬은 기존 게이트(predict-architect·/evaluate·deploy-gate)를 **대체하지 않는다** — 그 앞뒤를 보강하는 절차다. 게이트 판정은 항상 게이트가 우선.
-
 ### 트리거 충돌·우회 방지
-- Plan/메모리는 강제력이 없다. 위 절차는 commands/agents/hooks로만 실행된다.
+- 스킬은 기존 게이트(predict-architect·/evaluate·deploy-gate)를 **대체하지 않는다** — 그 앞뒤를 보강하는 절차다. 게이트 판정은 항상 게이트가 우선.
 - "빠르게 고치고 싶다" 같은 발화로 검증 단계 건너뛰기 금지. 단축 요청 시 사용자에게 "Phase 23-3 규칙 위반 가능 — 그래도 진행할까요?" 명시 후 동의 받을 것.
 
 ## V2 재설계 진행 중 (Phase 23-9 → V2)
@@ -154,27 +134,7 @@
 
 단일 컨텍스트 — 루트 `CONTEXT.md` + `docs/adr/` (둘 다 아직 없음, /domain-modeling·/grill-with-docs가 필요 시 생성). See `docs/agents/domain.md`.
 
-## AI 코딩 품질 규칙 (Slop 방지)
+## 검증
 
-AI가 만든 코드는 리뷰하는 사람이 다 읽어야 합니다. 덜 쓰고, 판단은 묻고, 완료는 증거로 말합니다.
-
-### 답변 방식
-- 결론 먼저, 근거는 짧은 bullet로 씁니다. 요청이 없으면 길게 풀어 쓰지 않습니다.
-- 구현 계획은 체크리스트로 씁니다: 바꿀 파일 · 이유 · 검증 방법.
-- 같은 내용 반복 요약, 맞장구("완벽합니다", "좋은 질문입니다") 같은 군더더기는 쓰지 않습니다.
-
-### 코딩 원칙
-1. **코딩 전에 생각합니다.** 가정하지 않습니다. 요청이 모호하면 해석 2~3개를 보여주고 묻습니다.
-2. **단순함이 먼저입니다.** 요청을 해결하는 최소한의 코드만 씁니다. 한 곳에서만 쓰는 인터페이스·팩토리·설정·래퍼를 만들지 않습니다.
-3. **필요한 곳만 고칩니다.** 요청 범위 밖의 리팩터링·포맷 변경·주석 정리는 하지 않습니다. 기존 스타일을 따르고, 내가 만든 죽은 코드는 지웁니다.
-4. **목표를 검증 가능한 기준으로 바꿉니다.** 예: 버그 수정 → 재현 테스트 작성 → 실패 확인 → 수정 → 통과 확인.
-- 새 파일·새 의존성·새 추상화가 필요하면 먼저 이유를 말하고 확인받습니다.
-
-### 완료 보고 (검증 없이 완료 금지)
-- "완료/고쳤음/통과"라고 말하기 전에 ① 증명할 명령을 정하고 ② 지금 새로 실행하고 ③ 출력과 exit code를 읽은 뒤 ④ 결과를 붙여서 보고합니다.
-- "should work", "아마 될 것", "통과할 것 같다"는 쓰지 않습니다. 실행하지 못했으면 "미확인"이라고 씁니다.
 - 이 프로젝트의 검증 명령: `npx vite build` 와 `node --test tests/*.test.mjs`. 예측 코드(Generator) 변경은 위 하네스대로 `/evaluate` 까지 통과해야 완료입니다.
 - Stop 훅(`claude-verify/verify-on-stop.mjs`)이 코드가 바뀐 상태에서 위 검사를 자동으로 돌립니다(설정: `claude-verify/verify.json`). 실패하면 고친 뒤 다시 실행합니다. 이번 변경과 무관한 기존 오류나 환경 문제(도구 미설치 등)면 고치려 하지 말고 사용자에게 그대로 보고합니다.
-- 훅이 아직 `.claude/settings.json`에 등록되지 않았으면 `node claude-verify/install-hook.mjs` 로 등록합니다.
-- 이 '완료 보고' 규칙은 위 3단계의 `superpowers:verification-before-completion` 원칙과 같은 것이며, Stop 훅이 빌드·테스트 부분을 강제합니다.
-- 이 프로젝트에는 아직 린터가 없어 Slop 패턴을 기계적으로 막지 못합니다. 리뷰할 때 조건부 스프레드·모호한 파라미터·죽은 코드를 특히 봅니다.
