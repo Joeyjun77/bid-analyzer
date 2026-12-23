@@ -1,7 +1,7 @@
 ---
 name: deploy-gate
 description: main 브랜치 push 직전 통합 배포 게이트 — 빌드 + 전체 MAE + 핵심 영역 MAE + evaluate_model_release 통합 PASS/FAIL 판정. 사용자가 "push", "배포", "main에 올려" 발화 시 또는 Generator 코드 변경 후 git push 실행 직전에 호출. 게이트 실패 시 push 금지를 명시.
-tools: Read, Bash, mcp__claude_ai_Supabase__execute_sql
+tools: Read, Bash, mcp__6e036d0a-aa8f-4bf6-886e-07b97f23809a__execute_sql
 model: opus
 ---
 

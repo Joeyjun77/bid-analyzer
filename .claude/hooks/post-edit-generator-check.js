@@ -4,7 +4,6 @@
 // pred_bias_map, getFloorRate) and reminds Claude to run /evaluate or deploy-gate
 // before pushing.
 
-import fs from 'fs';
 import path from 'path';
 
 let raw = '';
@@ -20,17 +19,15 @@ process.stdin.on('end', () => {
     if (!filePath) return;
 
     const norm = filePath.replace(/\\/g, '/');
-    const isTarget = /\/src\/(App\.jsx|utils[^/]*\.js)$/.test(norm);
+    const isTarget = /\/src\/(App\.jsx|lib\/utils\.js|lib\/effectiveFloor\.js)$/.test(norm);
     if (!isTarget) return;
 
-    let content = '';
-    try {
-      content = fs.readFileSync(filePath, 'utf8');
-    } catch (_) {
-      return;
-    }
+    // 파일 전체가 아니라 이번에 바꾼 글자만 본다(App.jsx에는 이 이름들이 늘 있어서 매번 울렸다).
+    const edits = Array.isArray(ti.edits) ? ti.edits : [ti];
+    const content = edits.map(e => [e.old_string, e.new_string, e.content].filter(Boolean).join('\n')).join('\n');
+    if (!content) return;
 
-    const keywords = /(getFinalRecommendation|opt_adj|pred_bias_map|getFloorRate)/;
+    const keywords = /(getFinalRecommendation|opt_adj|pred_bias_map|getFloorRate|recommendMain|recommendBid1st|recommendV2|recommendModeB|calcEffectiveFloorRate|calcFloorPassProb|RATE_TABLE)/;
     if (!keywords.test(content)) return;
 
     const out = {

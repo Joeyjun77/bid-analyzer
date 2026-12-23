@@ -26,7 +26,7 @@
 - Windows PowerShell 환경 (CRLF 경고는 무시)
 
 ## DB 주요 객체
-- bid_records (53,199+ 건), bid_predictions (855+ 건)
+- bid_records(낙찰 기록), bid_predictions(예측) — 건수는 자주 바뀌므로 적지 않는다. 필요하면 DB에서 직접 센다
 - predict_v6 함수 (Phase 15 예측 엔진)
 - agency_win_stats (발주사별 낙찰 통계, Phase 12-C)
 - 검증 인프라: prediction_quality_daily, weekly_quality_report, phase17_validation, pred_bias_map VIEW
@@ -53,7 +53,7 @@
 - 다단계 구현(DB+클라+UI 등)이면 `superpowers:writing-plans`로 스펙을 `.scratch/<slug>/spec.md`에 고정 후 착수
 
 ### 2단계 — 구축 (Build)
-**진입 트리거**: `src/App.jsx` 또는 `src/utils*.js`의 `getFinalRecommendation`, `opt_adj`, `pred_bias_map`, 낙찰하한율 함수 Edit/Write
+**진입 트리거**: `src/App.jsx`·`src/lib/utils.js`·`src/lib/effectiveFloor.js`에서 추천·하한율 계산(`getFinalRecommendation`, `recommendMain`/`recommendBid1st`/`recommendV2`, `opt_adj`, `pred_bias_map`, `getFloorRate`, `calcEffectiveFloorRate`, `RATE_TABLE` 등)을 바꾸는 Edit/Write
 **필수 절차**:
 - Edit 직후 PostToolUse hook이 자동 알림 (변경 키워드 감지 시)
 - 변경 즉시 `npx vite build` 통과 확인

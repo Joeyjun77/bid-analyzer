@@ -1,7 +1,7 @@
 ---
 name: predict-architect
 description: 예측 코드 변경 설계 단계 검토 전용 — Generator/Evaluator 분류, 핵심 영역(한전·고양시·군부대) 영향도 사전 평가, /evaluate 실행 필요 여부 판정. 코드 작성 전에 호출. 격리된 컨텍스트에서 작동하므로 메인 Claude의 의도와 무관하게 데이터로만 판정.
-tools: Read, Grep, Glob, Bash, mcp__claude_ai_Supabase__execute_sql, mcp__claude_ai_Supabase__list_tables
+tools: Read, Grep, Glob, Bash, mcp__6e036d0a-aa8f-4bf6-886e-07b97f23809a__execute_sql, mcp__6e036d0a-aa8f-4bf6-886e-07b97f23809a__list_tables
 model: opus
 ---
 
